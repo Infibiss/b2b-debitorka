@@ -2488,3 +2488,97 @@
     justify-self: start;
   }
 }
+.rc-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+}
+.rc-card-head > .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 8px 14px;
+  min-height: 38px;
+}
+.rc-org-docs {
+  margin-top: 16px;
+}
+.rc-org-docs small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.rc-doc-warn {
+  color: var(--danger-ink);
+  font-weight: 500;
+}
+.rc-doc-ok {
+  color: var(--green);
+  font-weight: 500;
+}
+.rc-doc-actions {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.rc-doc-actions button {
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 2px;
+}
+.rc-org-docs-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  margin-top: 16px;
+}
+.rc-org-docs-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.rc-org-docs-form .rc-span {
+  grid-column: 1 / -1;
+}
+.rc-org-docs-form input,
+.rc-org-docs-form select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--surface);
+  width: 100%;
+  box-sizing: border-box;
+}
+.rc-org-docs-form .button {
+  justify-self: start;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.rc-details label > span {
+  display: block;
+}
+.rc-details label > .rc-inn-row {
+  display: flex;
+  gap: 8px;
+}
+.rc-inn-row > .button {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.rc-org-docs > .rc-muted + .rc-muted {
+  margin-top: 8px;
+}

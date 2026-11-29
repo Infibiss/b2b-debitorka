@@ -196,7 +196,9 @@ def test_origin_and_body_size_controls(client):
     response = client.post("/api/invoices", json={}, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
     client.app.state.config.app_url = ""
-    assert client.post("/api/invoices/import/preview", content=b"x" * 2_100_000, headers={"Content-Type": "application/json"}).status_code == 413
+    assert client.post("/api/invoices", content=b"x" * 2_100_000, headers={"Content-Type": "application/json"}).status_code == 413
+    # The register accepts a 2 MB Excel file in base64, and nothing beyond that.
+    assert client.post("/api/invoices/import/preview", content=b"x" * 3_300_000, headers={"Content-Type": "application/json"}).status_code == 413
 
 
 def test_changed_balance_invalidates_approval(client):

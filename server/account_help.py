@@ -7,7 +7,7 @@ import ssl
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import Field, field_validator
 
 from .models import Input, Login, valid_email
@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS password_resets (
  expires_at TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id,created_at);
+CREATE TABLE IF NOT EXISTS email_tokens (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ email TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_confirmations (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, confirmed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mail_setup_requests (
  tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), id TEXT NOT NULL UNIQUE,
  email TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
@@ -45,6 +52,16 @@ class RecoveryRequest(Input):
         return valid_email(value)
 
 
+class ConfirmEmail(Input):
+    token: str = Field(min_length=32, max_length=128)
+
+
+class ChangePassword(Input):
+    model_config = Login.model_config
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class ResetPassword(Input):
     model_config = Login.model_config
     token: str = Field(min_length=32, max_length=128)
@@ -56,11 +73,55 @@ def recovery_configured():
 
 
 def send_recovery(email, link):
+    send_service_mail(email, 'Восстановление доступа к Mandato',
+                      f'Для смены пароля откройте ссылку в течение 30 минут:\n{link}\n\nЕсли вы не запрашивали смену пароля, проигнорируйте письмо.')
+
+
+def send_confirmation(email, link):
+    send_service_mail(email, 'Подтвердите почту в Mandato',
+                      f'Чтобы подтвердить адрес для входа в Mandato, откройте ссылку в течение 3 дней:\n{link}\n\nЕсли вы не регистрировались, проигнорируйте письмо.')
+
+
+def email_confirmed(connection, user_id, email):
+    row = connection.execute('SELECT email FROM email_confirmations WHERE user_id=?', (user_id,)).fetchone()
+    return bool(row and row['email'] == email)
+
+
+def mark_confirmed(connection, user_id, stamp):
+    row = connection.execute('SELECT email FROM users WHERE id=?', (user_id,)).fetchone()
+    if row:
+        connection.execute('INSERT INTO email_confirmations(user_id,email,confirmed_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,confirmed_at=excluded.confirmed_at', (user_id, row['email'], stamp))
+
+
+def queue_confirmation(config, user_id):
+    """Send a confirmation link; at most one per user per minute. Silent when service mail is off."""
+    if not recovery_configured() or not config.app_url:
+        return
+    from .database import database
+    now = datetime.now(timezone.utc)
+    with database(config, write=True) as c:
+        user = c.execute('SELECT id,email FROM users WHERE id=?', (user_id,)).fetchone()
+        if not user or email_confirmed(c, user['id'], user['email']):
+            return
+        if c.execute('SELECT token_hash FROM email_tokens WHERE user_id=? AND created_at>?', (user_id, (now - timedelta(minutes=1)).isoformat())).fetchone():
+            return
+        token = secrets.token_urlsafe(48)
+        hashed = hashlib.sha256(token.encode()).hexdigest()
+        c.execute('DELETE FROM email_tokens WHERE expires_at<=?', (now.isoformat(),))
+        c.execute('INSERT INTO email_tokens VALUES(?,?,?,?,?)', (hashed, user_id, user['email'], (now + timedelta(days=3)).isoformat(), now.isoformat()))
+    try:
+        send_confirmation(user['email'], config.app_url.rstrip('/') + '/app#confirm=' + token)
+    except (OSError, smtplib.SMTPException, ValueError):
+        with database(config, write=True) as c:
+            c.execute('DELETE FROM email_tokens WHERE token_hash=?', (hashed,))
+
+
+def send_service_mail(email, subject, body):
     mail = EmailMessage()
-    mail['Subject'] = 'Восстановление доступа к Mandato'
+    mail['Subject'] = subject
     mail['From'] = os.environ['AUTH_SMTP_FROM']
     mail['To'] = email
-    mail.set_content(f'Для смены пароля откройте ссылку в течение 30 минут:\n{link}\n\nЕсли вы не запрашивали смену пароля, проигнорируйте письмо.')
+    mail.set_content(body)
     use_ssl = os.getenv('AUTH_SMTP_USE_SSL', 'false').lower() == 'true'
     cls = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
     kwargs = {'timeout': 15}
@@ -127,9 +188,51 @@ def create_router(ctx):
             c.execute('UPDATE users SET password_hash=? WHERE id=?', (password_hash, row['user_id']))
             c.execute('DELETE FROM sessions WHERE user_id=?', (row['user_id'],))
             c.execute('DELETE FROM password_resets WHERE user_id=?', (row['user_id'],))
+            # The link arrived in the mailbox, so the address is confirmed too.
+            mark_confirmed(c, row['user_id'], ctx.now())
         response = Response(status_code=204)
         response.delete_cookie(COOKIE_NAME, path='/', secure=ctx.config.secure_cookies, httponly=True, samesite='lax')
         return response
+
+    @router.post('/auth/password')
+    def change_password(data: ChangePassword, request: Request, user=Depends(ctx.get_user)):
+        from argon2.exceptions import VerificationError
+        from .main import PASSWORDS, COOKIE_NAME, digest
+        if data.new_password == data.current_password:
+            ctx.problem(422, 'Новый пароль совпадает с текущим')
+        with ctx.database(ctx.config) as c:
+            stored = c.execute('SELECT password_hash FROM users WHERE id=?', (user['id'],)).fetchone()['password_hash']
+        try:
+            valid = PASSWORDS.verify(stored, data.current_password)
+        except VerificationError:
+            valid = False
+        if not valid:
+            ctx.problem(403, 'Текущий пароль указан неверно')
+        password_hash = PASSWORDS.hash(data.new_password)
+        with ctx.database(ctx.config, write=True) as c:
+            c.execute('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?', (password_hash, user['id'], stored))
+            # Other devices sign in again; this one stays signed in.
+            c.execute('DELETE FROM sessions WHERE user_id=? AND token_hash!=?', (user['id'], digest(request.cookies.get(COOKIE_NAME, ''))))
+            c.execute('DELETE FROM password_resets WHERE user_id=?', (user['id'],))
+        return {'detail': 'Пароль изменён. На других устройствах нужно войти заново'}
+
+    @router.post('/auth/confirm-email')
+    def confirm_email(data: ConfirmEmail):
+        hashed = hashlib.sha256(data.token.encode()).hexdigest()
+        with ctx.database(ctx.config, write=True) as c:
+            row = c.execute('DELETE FROM email_tokens WHERE token_hash=? AND expires_at>? RETURNING user_id,email', (hashed, ctx.now())).fetchone()
+            current = c.execute('SELECT email FROM users WHERE id=?', (row['user_id'],)).fetchone() if row else None
+            if not row or not current or current['email'] != row['email']:
+                ctx.problem(400, 'Ссылка недействительна или истекла. Запросите новую в кабинете')
+            mark_confirmed(c, row['user_id'], ctx.now())
+        return {'detail': 'Почта подтверждена'}
+
+    @router.post('/auth/confirm-email/send', status_code=202)
+    def resend_confirmation(tasks: BackgroundTasks, user=Depends(ctx.get_user)):
+        if not recovery_configured() or not ctx.config.app_url:
+            ctx.problem(503, 'Отправка служебных писем пока не подключена')
+        tasks.add_task(queue_confirmation, ctx.config, user['id'])
+        return {'detail': 'Письмо со ссылкой отправлено. Проверьте также папку «Спам»'}
 
     @router.get('/mail/setup')
     def mail_setup(user=Depends(ctx.get_user)):

@@ -329,6 +329,32 @@ def read_registry(settings,inn,*,deadline_seconds=None):
     return 'completed',dict(inn=inn,name=text(row.get('value'),300),ogrn=text(data.get('ogrn'),20),state=status,provider_record_date=record_date,provider_as_of=None,provider_record_date_status='available' if record_date else 'unknown')
 
 
+def read_party(settings,inn,*,deadline_seconds=None):
+    """Requisites of one company or sole proprietor from the state register (DaData)."""
+    options={'deadline_seconds':deadline_seconds} if deadline_seconds is not None else {}
+    response=request_json('https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/party',{'Authorization':'Token '+settings['token']}, {'query':inn,'count':10,'branch_type':'MAIN'},**options)
+    rows=[r for r in bounded_items(response,'suggestions') if isinstance(r.get('data'),dict) and r['data'].get('inn')==inn]
+    if not rows:return None
+    data=rows[0]['data']
+    name=data.get('name') if isinstance(data.get('name'),dict) else {}
+    address=data.get('address') if isinstance(data.get('address'),dict) else {}
+    management=data.get('management') if isinstance(data.get('management'),dict) else {}
+    state=data.get('state') if isinstance(data.get('state'),dict) else {}
+    individual=data.get('type')=='INDIVIDUAL'
+    if individual:
+        fio=data.get('fio') if isinstance(data.get('fio'),dict) else {}
+        person=' '.join(text(fio.get(k),100) for k in ('surname','name','patronymic') if fio.get(k))
+        signatory='Индивидуальный предприниматель '+person if person else ''
+    else:
+        post=text(management.get('post'),100)
+        signatory=' '.join(x for x in (post[:1].upper()+post[1:].lower() if post else '',text(management.get('name'),200)) if x)
+    return dict(kind='sole_proprietor' if individual else 'organization',
+                full_name=text(name.get('full_with_opf') or rows[0].get('value'),300),short_name=text(name.get('short_with_opf'),300),
+                inn=inn,kpp=text(data.get('kpp'),9),ogrn=text(data.get('ogrn'),15),
+                legal_address=text(address.get('unrestricted_value') or address.get('value'),500),
+                signatory=signatory,state=text(state.get('status'),50))
+
+
 def read_tbank(settings,from_on,to_on,cursor=None):
     from .bank_exchange import document_identity
     if settings.get('mode','production')!='production':raise ProviderUnavailable()

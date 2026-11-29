@@ -27,10 +27,26 @@ def rubles_to_kopeks(raw):
     except InvalidOperation as error:raise ValueError('Некорректная сумма') from error
 
 def parse_date(raw):
-    for pattern in ('%Y-%m-%d','%d.%m.%Y','%d/%m/%Y'):
+    for pattern in ('%Y-%m-%d','%d.%m.%Y','%d/%m/%Y','%d.%m.%y'):
         try:return datetime.strptime(raw.strip(),pattern).date().isoformat()
         except ValueError:pass
     raise ValueError('Дата должна быть ДД.ММ.ГГГГ или ГГГГ-ММ-ДД')
+
+def convert_row(data):
+    """One register row (field -> cell text) to a validated invoice; ValueError explains the problem."""
+    data=dict(data)
+    try:
+        currency=(data.pop('currency','') or 'RUB').casefold()
+        if currency not in ('rub','руб','руб.','643','₽'):raise ValueError('Поддержаны только рублёвые счета')
+        data['amount']=rubles_to_kopeks(data['amount'])
+        if 'paid_amount' in data:data['paid_amount']=rubles_to_kopeks(data['paid_amount'])
+        if 'balance' in data:
+            data['balance']=rubles_to_kopeks(data['balance'])
+            if 'paid_amount' not in data:data['paid_amount']=data['amount']-data['balance']
+        data['issued_on']=parse_date(data['issued_on']);data['due_on']=parse_date(data['due_on'])
+        return InvoiceInput.model_validate(data).model_dump(mode='json')
+    except ValidationError as error:raise ValueError(error.errors()[0]['msg']) from None
+    except KeyError as error:raise ValueError(str(error)) from None
 
 def parse_csv(content):
     content=content.lstrip('\ufeff');first=content.splitlines()[0] if content.splitlines() else ''
@@ -46,19 +62,8 @@ def parse_csv(content):
             if line>10001:errors.append({'row':line,'message':'Не более 10 000 счетов'});break
             if not any(v.strip() for v in row):continue
             if len(row)!=len(headers):errors.append({'row':line,'message':'Количество ячеек не совпадает с заголовком'});continue
-            data={k:v.strip() for k,v in zip(headers,row)}
-            try:
-                currency=data.pop('currency','RUB').casefold()
-                if currency not in ('rub','руб','руб.','643','₽'):raise ValueError('Поддержаны только рублёвые счета')
-                data['amount']=rubles_to_kopeks(data['amount'])
-                if 'paid_amount' in data:data['paid_amount']=rubles_to_kopeks(data['paid_amount'])
-                if 'balance' in data:
-                    data['balance']=rubles_to_kopeks(data['balance'])
-                    if 'paid_amount' not in data:data['paid_amount']=data['amount']-data['balance']
-                data['issued_on']=parse_date(data['issued_on']);data['due_on']=parse_date(data['due_on'])
-                items.append(InvoiceInput.model_validate(data).model_dump(mode='json'))
-            except ValidationError as error:errors.append({'row':line,'message':error.errors()[0]['msg']})
-            except (ValueError,KeyError) as error:errors.append({'row':line,'message':str(error)})
+            try:items.append(convert_row({k:v.strip() for k,v in zip(headers,row)}))
+            except ValueError as error:errors.append({'row':line,'message':str(error)})
     except csv.Error:errors.append({'row':len(items)+2,'message':'Некорректное экранирование CSV'})
     if not items and not errors:errors.append({'row':2,'message':'Нет счетов'})
     return items,errors

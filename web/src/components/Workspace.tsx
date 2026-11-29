@@ -20,7 +20,8 @@ import { Brand } from './Brand';
 import { WorkspaceProfile } from './WorkspaceProfile';
 import { Auth } from './Auth';
 import { useInvitationToken } from './useInvitationToken';
-import { InboxStatus, TeamSettings } from './TeamSettings';
+import { InboxStatus, TeamSettings, roleName } from './TeamSettings';
+import { OrgDocuments } from './recovery/OrgDocuments';
 import { CreateInvoice, ImportInvoices } from './InvoiceForms';
 import { DebtDrawer } from './DebtDrawer';
 import { FinanceDesk } from './FinanceDesk';
@@ -141,6 +142,30 @@ export function Workspace() {
   useEffect(() => {
     void checkSession();
   }, [checkSession]);
+  const [confirmNotice, setConfirmNotice] = useState<{ text: string; error: boolean } | null>(null);
+  useEffect(() => {
+    const token = new URLSearchParams(location.hash.slice(1)).get('confirm');
+    if (!token) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    post<{ detail: string }>('/auth/confirm-email', { token })
+      .then((result) => {
+        setConfirmNotice({ text: result.detail, error: false });
+        void checkSession();
+      })
+      .catch((e) => setConfirmNotice({ text: (e as Error).message, error: true }));
+  }, [checkSession]);
+  useEffect(() => {
+    if (!session || !confirmNotice) return;
+    setToast(confirmNotice);
+    setConfirmNotice(null);
+  }, [session, confirmNotice]);
+  async function resendConfirmation() {
+    try {
+      notify((await post<{ detail: string }>('/auth/confirm-email/send')).detail);
+    } catch (e) {
+      notify((e as Error).message, true);
+    }
+  }
   const refresh = useCallback(async () => {
     if (!session) return;
     setRefreshing(true);
@@ -278,7 +303,7 @@ export function Workspace() {
             <WorkspaceProfile
               name={session.user.name}
               company={settings?.company || session.user.company}
-              role={session.user.role === 'accountant' ? t('Бухгалтер') : t('Руководитель')}
+              role={roleName(session.user.role)}
               organizations={
                 <OrganizationMenu notify={notify} onAdd={() => setAddingOrganization(true)} />
               }
@@ -288,6 +313,21 @@ export function Workspace() {
         </aside>
         <div className="workspace-body">
           <main id="workspace-main" className="workspace-main" data-tour="workspace">
+            {session.user.confirmation_available && !session.user.email_confirmed && (
+              <p className="viewer-note confirm-note" role="note">
+                {t('Подтвердите почту {0}: ссылка пришла в письме после регистрации.', [
+                  session.user.email,
+                ])}
+                <button type="button" onClick={() => void resendConfirmation()}>
+                  {t('Отправить ещё раз')}
+                </button>
+              </p>
+            )}
+            {session.user.role === 'viewer' && (
+              <p className="viewer-note" role="note">
+                {t('Режим просмотра: вы видите дела, документы и отчёты, но ничего не меняете.')}
+              </p>
+            )}
             {loadError && (
               <div className="page-error" role="alert">
                 <AlertCircle size={16} />
@@ -300,7 +340,7 @@ export function Workspace() {
                 key={debtorId}
                 id={debtorId}
                 meta={meta}
-                isManager={session.user.role !== 'accountant'}
+                isManager={session.user.role === 'manager'}
                 onBack={() => navigate({ debtor: null, recoveryCase: null })}
                 onChanged={() => void refresh()}
                 onOpenInvoice={setSelected}
@@ -321,7 +361,7 @@ export function Workspace() {
               <DebtorsDesk
                 initialStage={stage}
                 meta={meta}
-                isManager={session.user.role !== 'accountant'}
+                isManager={session.user.role === 'manager'}
                 onOpen={(id, caseId) => navigate({ debtor: id, recoveryCase: caseId ?? null })}
                 onImport={() => setModal('import')}
                 onCreate={() => setModal('create')}
@@ -329,7 +369,7 @@ export function Workspace() {
                 notify={notify}
               />
             ) : tab === 'financing' ? (
-              <FinancingDesk notify={notify} isManager={session.user.role !== 'accountant'} />
+              <FinancingDesk notify={notify} isManager={session.user.role === 'manager'} />
             ) : tab === 'recognize' ? (
               <RecognizeDesk notify={notify} onChanged={() => void refresh()} />
             ) : tab === 'templates' && meta ? (
@@ -344,7 +384,10 @@ export function Workspace() {
                 </header>
                 <SettingsNav current={settingsTab} />
                 {settingsTab === 'organization' ? (
-                  <OrganizationForm notify={notify} onSaved={() => void refresh()} />
+                  <>
+                    <OrganizationForm notify={notify} onSaved={() => void refresh()} />
+                    <OrgDocuments notify={notify} canEdit={session.user.role === 'manager'} />
+                  </>
                 ) : settingsTab === 'automation' ? (
                   <AutomationForm notify={notify} onSaved={() => void refresh()} />
                 ) : settingsTab === 'connections' ? (

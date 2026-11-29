@@ -4,7 +4,9 @@ export type User = {
   name: string;
   company: string;
   email: string;
-  role?: 'manager' | 'accountant';
+  role?: 'manager' | 'accountant' | 'viewer';
+  email_confirmed?: boolean;
+  confirmation_available?: boolean;
 };
 export type Session = { user: User; csrf_token: string };
 export type Invoice = {

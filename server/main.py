@@ -23,19 +23,22 @@ import importlib
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from .csv_import import parse_csv
+from . import audit
+from .account_help import email_confirmed, queue_confirmation, recovery_configured
+from starlette.concurrency import run_in_threadpool
+from .register_import import REGISTER_BODY_BYTES, REGISTER_PATHS, RegisterInput, parse_register, save_profile
 from .business_time import business_today
 from .database import Config, database, initialize
 from . import llm, finance
 from .agent_policy import provider_allowed
 from .finance_imports import create_invoice, preview_changes
-from .models import (ContactInput, CSVInput, DraftInput, InvoiceInput, Login, MessageInput,
+from .models import (ContactInput, DraftInput, InvoiceInput, Login, MessageInput,
                      PaymentInput, PromiseInput, Register, SettingsInput, StatusInput)
 
 COOKIE_NAME = "mandato_session"
@@ -96,7 +99,9 @@ class GuardMiddleware:
             except ValueError:
                 return await JSONResponse({"detail": "Некорректный Content-Length"}, 400)(scope, receive, send)
             from .recovery_recognition import MAX_BODY_BYTES, UPLOAD_PATH
-            body_limit = MAX_BODY_BYTES if scope["path"] == UPLOAD_PATH else self.config.max_body_bytes
+            from .org_documents import BODY_BYTES as ORG_BODY_BYTES, UPLOAD_PATH as ORG_UPLOAD_PATH
+            body_limit = (MAX_BODY_BYTES if scope["path"] == UPLOAD_PATH else REGISTER_BODY_BYTES if scope["path"] in REGISTER_PATHS
+                          else ORG_BODY_BYTES if scope["path"] == ORG_UPLOAD_PATH else self.config.max_body_bytes)
             if declared > body_limit:
                 return await JSONResponse({"detail": "Размер запроса превышает допустимый"}, 413)(scope, receive, send)
             chunks, size = [], 0
@@ -125,7 +130,7 @@ class GuardMiddleware:
             original_receive = receive
         if path.startswith("/api/"):
             ip = (scope.get("client") or ("unknown",))[0]
-            group = "commercial" if path == "/api/commercial/requests" else "auth" if path in ("/api/auth/login", "/api/auth/register", "/api/auth/recovery", "/api/auth/reset-password", "/api/workflow/invitations/accept") else "api"
+            group = "commercial" if path == "/api/commercial/requests" else "auth" if path in ("/api/auth/login", "/api/auth/register", "/api/auth/recovery", "/api/auth/reset-password", "/api/auth/confirm-email", "/api/auth/confirm-email/send", "/api/auth/password", "/api/workflow/invitations/accept") else "api"
             limit = 15 if group in ("auth", "commercial") else 300
             key, clock = (ip, group), time.monotonic()
             with self.lock:
@@ -232,9 +237,15 @@ def create_session(connection, user, config, status=200):
     from .workflow import membership_role
     public = {key: user[key] for key in ("id", "name", "company", "email")}
     public['role'] = membership_role(connection, user)
+    public['email_confirmed'] = email_confirmed(connection, user["id"], user["email"])
+    public['confirmation_available'] = recovery_configured() and bool(config.app_url)
     response = JSONResponse({"user": public, "csrf_token": csrf}, status)
     response.set_cookie(COOKIE_NAME, token, max_age=7 * 86400, httponly=True, secure=config.secure_cookies, samesite="lax", path="/")
     return response
+
+
+# A viewer only looks, but still signs out, changes their own password and switches organisation.
+VIEWER_WRITES = ('/api/auth/logout', '/api/auth/password', '/api/auth/confirm-email/send')
 
 
 def get_user(request: Request):
@@ -260,8 +271,13 @@ def get_user(request: Request):
     from .workflow import membership_role
     with database(request.app.state.config) as connection:
         role = membership_role(connection, user)
+    # Set before any refusal below, so refused attempts are journaled too.
+    request.state.audit_user = dict(id=user['id'], tenant_id=user['tenant_id'], name=user['name'], email=user['email'])
+    path = request.url.path
+    if (role == 'viewer' and request.method not in ('GET', 'HEAD', 'OPTIONS') and path not in VIEWER_WRITES
+            and not (path.startswith('/api/organizations/') and path.endswith('/switch'))):
+        problem(403, 'Наблюдатель может только смотреть. Изменения вносят руководитель и бухгалтер')
     if role != 'manager' and request.method not in ('GET', 'HEAD', 'OPTIONS'):
-        path = request.url.path
         director_only = (path == '/api/settings' or path == '/api/negotiation/policy'
                          or path.startswith('/api/partner/')
                          or (path.startswith('/api/negotiation/') and path.endswith(('/review', '/execute')))
@@ -300,6 +316,15 @@ def create_app():
     application.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     application.add_middleware(GuardMiddleware, config=config)
 
+    @application.middleware("http")
+    async def journal(request: Request, call_next):
+        response = await call_next(request)
+        actor = request.scope.get("state", {}).get("audit_user")
+        if actor and request.method in audit.WRITE_METHODS:
+            ip = (request.client.host if request.client else "")
+            await run_in_threadpool(audit.record_request, config, actor, request.method, request.url.path, response.status_code, ip)
+        return response
+
     @application.exception_handler(RequestValidationError)
     async def validation_error(request, error):
         # Never reflect passwords, CSV contents or draft bodies in validation errors.
@@ -313,7 +338,7 @@ def create_app():
         return {"status": "ok"}
 
     @application.post("/api/auth/register", status_code=201)
-    def register(data: Register):
+    def register(data: Register, tasks: BackgroundTasks):
         import sqlite3
         password_hash = PASSWORDS.hash(data.password)
         try:
@@ -330,12 +355,14 @@ def create_app():
                 if data.personal_data_consent is True:
                     connection.execute("INSERT INTO personal_data_consents(user_id,tenant_id,document_version,accepted_at) VALUES(?,?,?,?)", (user_id, tenant_id, data.consent_version, now()))
                 user = {"id": user_id, "name": data.name, "company": data.company, "email": data.email, "tenant_id": tenant_id}
+                tasks.add_task(queue_confirmation, config, user_id)
                 return create_session(connection, user, config, 201)
         except sqlite3.IntegrityError:
             problem(409, "Аккаунт с таким email уже существует")
 
     @application.post("/api/auth/login")
     def login(data: Login, request: Request):
+        ip = request.client.host if request.client else ""
         with database(config, write=True) as connection:
             user = connection.execute("SELECT u.*,t.company FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.email=?", (data.email,)).fetchone()
             try:
@@ -343,7 +370,19 @@ def create_app():
             except VerificationError:
                 valid = False
             if not valid or not user:
-                problem(401, "Неверный email или пароль")
+                # Recorded and committed before the refusal, which would roll it back.
+                if user:
+                    audit.write(connection, user["tenant_id"], user["id"], audit.actor_text(user), "Неудачная попытка входа", "", False, ip)
+                refused = True
+            else:
+                refused = False
+        if refused:
+            problem(401, "Неверный email или пароль")
+        with database(config, write=True) as connection:
+            user = connection.execute("SELECT u.*,t.company FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=?", (user["id"],)).fetchone()
+            from .organizations import active_tenant
+            chosen = active_tenant(connection, user["id"])
+            audit.write(connection, chosen["tenant_id"] if chosen else user["tenant_id"], user["id"], audit.actor_text(user), "Вход", "", True, ip)
             if PASSWORDS.check_needs_rehash(user["password_hash"]):
                 connection.execute("UPDATE users SET password_hash=? WHERE id=?", (PASSWORDS.hash(data.password), user["id"]))
             old_token = request.cookies.get(COOKIE_NAME)
@@ -359,11 +398,17 @@ def create_app():
             if error.status_code == 401:
                 return {"session": None}
             raise
-        return {"session": {"user": {key: user[key] for key in ("id", "name", "company", "email", "role")}, "csrf_token": user["csrf_token"]}}
+        return {"session": {"user": public_user(user), "csrf_token": user["csrf_token"]}}
 
     @application.get("/api/auth/me")
     def me(user=Depends(get_user)):
-        return {"user": {key: user[key] for key in ("id", "name", "company", "email", "role")}, "csrf_token": user["csrf_token"]}
+        return {"user": public_user(user), "csrf_token": user["csrf_token"]}
+
+    def public_user(user):
+        with database(config) as connection:
+            confirmed = email_confirmed(connection, user["id"], user["email"])
+        return {key: user[key] for key in ("id", "name", "company", "email", "role")} | {
+            "email_confirmed": confirmed, "confirmation_available": recovery_configured() and bool(config.app_url)}
 
     @application.post("/api/auth/logout")
     def logout(request: Request, user=Depends(get_user)):
@@ -420,19 +465,23 @@ def create_app():
             problem(409, "Счёт с таким номером у этого контрагента уже существует")
 
     @application.post("/api/invoices/import/preview")
-    def preview_import(data: CSVInput, user=Depends(get_user)):
-        items, errors = parse_csv(data.content)
+    def preview_import(data: RegisterInput, user=Depends(get_user)):
         with database(config) as connection:
-            changes = preview_changes(connection, user["tenant_id"], items) if not errors else []
-        return {"items": items, "errors": errors, "duplicate_count": sum(c["action"] != "create" for c in changes), "changes": changes}
+            parsed = parse_register(connection, user["tenant_id"], data)
+            changes = preview_changes(connection, user["tenant_id"], parsed["items"]) if not parsed["errors"] else []
+        parsed.pop("signature")
+        return parsed | {"duplicate_count": sum(c["action"] != "create" for c in changes), "changes": changes}
 
     @application.post("/api/invoices/import")
-    def commit_import(data: CSVInput, user=Depends(get_user)):
-        items, errors = parse_csv(data.content)
-        if errors:
-            problem(422, {"message": "Исправьте ошибки: ни один счёт не импортирован", "errors": errors})
+    def commit_import(data: RegisterInput, user=Depends(get_user)):
         imported = skipped = 0
         with database(config, write=True) as connection:
+            parsed = parse_register(connection, user["tenant_id"], data)
+            if parsed["errors"]:
+                problem(422, {"message": "Исправьте ошибки: ни один счёт не импортирован", "errors": parsed["errors"]})
+            if parsed["mapping_required"]:
+                problem(422, "Проверьте, какие столбцы загружать, и подтвердите сопоставление")
+            items = parsed["items"]
             changes = preview_changes(connection, user["tenant_id"], items)
             if any(change["action"] in ("update", "conflict") for change in changes):
                 problem(409, "Источник содержит изменения или конфликты. Выполните сверку и явно согласуйте изменения")
@@ -441,6 +490,8 @@ def create_app():
                 else:
                     insert_invoice(connection, user["tenant_id"], change["after"])
                     imported += 1
+            if data.mapping is not None:
+                save_profile(connection, user["tenant_id"], parsed, user["id"], now())
         return {"imported": imported, "skipped": skipped}
 
     @application.get("/api/invoices/{invoice_id}")
@@ -654,7 +705,7 @@ def create_app():
                           invoice_row=invoice_row, invoice_view=invoice_view, identifier=identifier,
                           now=now, problem=problem, settings_view=settings_view, contactable=contactable)
     application.include_router(finance.create_router(ctx))
-    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations"):
+    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "audit", "org_documents"):
         try:
             module = importlib.import_module("server." + module_name)
         except ModuleNotFoundError as error:

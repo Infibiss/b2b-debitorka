@@ -11,7 +11,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import date
+from datetime import date, datetime, time
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -73,7 +73,23 @@ class ApprovalInput(Input):
     selected_rows:list[StrictInt]=Field(min_length=1,max_length=MAX_ROWS)
 
 
+def cell_text(value):
+    """Excel cell value as register text: dates without time, whole numbers without '.0'."""
+    if value is None:return ''
+    if isinstance(value,datetime):return value.date().isoformat() if value.time()==time() else value.isoformat(sep=' ')
+    if isinstance(value,date):return value.isoformat()
+    if isinstance(value,float):return str(int(value)) if value.is_integer() else repr(value)
+    return str(value)
+
+
 def _xlsx_rows(content,sheet_name):
+    return read_xlsx(content,sheet_name)[0]
+
+
+def read_xlsx(content,sheet_name,*,cached_values=False,max_rows=MAX_ROWS):
+    """Safe rows of one sheet plus all sheet names. Formulas are rejected unless
+    cached_values asks for the values Excel saved (the register is a list a person
+    already sees in Excel; accounting aggregates keep the stricter rule)."""
     try:
         data=base64.b64decode(content,validate=True)
     except (ValueError,binascii.Error) as error:raise ValueError('XLSX должен быть передан в base64') from error
@@ -91,19 +107,20 @@ def _xlsx_rows(content,sheet_name):
             for entry in entries:
                 if entry.filename.endswith(('.xml','.rels')):fromstring(archive.read(entry))
         from openpyxl import load_workbook
-        workbook=load_workbook(io.BytesIO(data),read_only=True,data_only=False,keep_links=False)
+        workbook=load_workbook(io.BytesIO(data),read_only=True,data_only=cached_values,keep_links=False)
         try:
             if sheet_name and sheet_name not in workbook.sheetnames:raise ValueError('Лист XLSX не найден')
             sheet=workbook[sheet_name] if sheet_name else workbook.worksheets[0]
-            if sheet.max_row and sheet.max_row>MAX_ROWS+1000:raise ValueError('Не более 5 000 строк данных')
+            limit=f'Не более {max_rows:,} строк данных'.replace(',',' ')
+            if sheet.max_row and sheet.max_row>max_rows+1000:raise ValueError(limit)
             if sheet.max_column and sheet.max_column>MAX_COLUMNS:raise ValueError('Не более 100 столбцов')
             rows=[]
             for index,row in enumerate(sheet.iter_rows(),1):
-                if index>MAX_ROWS+1000:raise ValueError('Не более 5 000 строк данных')
+                if index>max_rows+1000:raise ValueError(limit)
                 if len(row)>MAX_COLUMNS:raise ValueError('Не более 100 столбцов')
-                if any(cell.data_type=='f' for cell in row):raise ValueError('Замените формулы XLSX проверенными значениями перед импортом')
-                rows.append(['' if cell.value is None else str(cell.value) for cell in row])
-            return rows
+                if not cached_values and any(cell.data_type=='f' for cell in row):raise ValueError('Замените формулы XLSX проверенными значениями перед импортом')
+                rows.append([cell_text(cell.value) if cached_values else '' if cell.value is None else str(cell.value) for cell in row])
+            return rows,list(workbook.sheetnames)
         finally:workbook.close()
     except ValueError:raise
     except Exception as error:

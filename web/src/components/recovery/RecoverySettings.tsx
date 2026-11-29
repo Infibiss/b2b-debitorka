@@ -15,6 +15,34 @@ const orgFields: [string, string][] = [
 
 export function OrganizationForm({ notify, onSaved }: { notify: Notify; onSaved: () => void }) {
   const [form, setForm] = useState<Record<string, string> | null>(null);
+  const [looking, setLooking] = useState(false);
+  function fillByInn() {
+    const inn = (form?.inn || '').trim();
+    if (!/^(\d{10}|\d{12})$/.test(inn)) {
+      notify(t('Введите ИНН: 10 цифр для организации или 12 для ИП'), true);
+      return;
+    }
+    setLooking(true);
+    api<Record<string, string>>(`/recovery/organization/lookup?inn=${inn}`)
+      .then((found) => {
+        setForm((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            ['full_name', 'ogrn', 'legal_address', 'signatory']
+              .filter((key) => found[key])
+              .map((key) => [key, found[key]])
+          ),
+        }));
+        notify(
+          found.state && found.state !== 'ACTIVE'
+            ? t('Реквизиты заполнены. Внимание: по реестру организация не действует.')
+            : t('Реквизиты заполнены из реестра. Проверьте и сохраните.'),
+          Boolean(found.state && found.state !== 'ACTIVE')
+        );
+      })
+      .catch((error) => notify(error.message, true))
+      .finally(() => setLooking(false));
+  }
   useEffect(() => {
     api<Record<string, string>>('/recovery/organization')
       .then(setForm)
@@ -37,12 +65,33 @@ export function OrganizationForm({ notify, onSaved }: { notify: Notify; onSaved:
       {orgFields.map(([key, label]) => (
         <label key={key}>
           {label}
-          <input
-            value={form[key] ?? ''}
-            onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-          />
+          <span className={key === 'inn' ? 'rc-inn-row' : undefined}>
+            <input
+              value={form[key] ?? ''}
+              inputMode={key === 'inn' || key === 'ogrn' ? 'numeric' : undefined}
+              onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+            />
+            {key === 'inn' && (
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={looking}
+                onClick={fillByInn}
+              >
+                {looking ? t('Ищем…') : t('Заполнить по ИНН')}
+              </button>
+            )}
+          </span>
         </label>
       ))}
+      <label>
+        {t('Доверенность действует до')}
+        <input
+          type="date"
+          value={form.poa_valid_until ?? ''}
+          onChange={(e) => setForm({ ...form, poa_valid_until: e.target.value })}
+        />
+      </label>
       <label className="rc-span">
         {t('Банковские реквизиты')}
         <textarea

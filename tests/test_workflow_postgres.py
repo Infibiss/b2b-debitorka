@@ -68,3 +68,35 @@ def test_postgres_private_document_reservation_acceptance_and_restart(postgres_c
     from server.database import initialize
     initialize(c.app.state.config)
     assert c.get('/api/yandex/documents/' + document['id']).json()['acceptance']['fields']['contract'] == '42'
+
+
+def test_postgres_old_role_check_gains_viewer_and_new_tables_work(postgres_client):
+    from server.database import initialize
+    from openpyxl import Workbook
+    import io
+    c = postgres_client
+    config = c.app.state.config
+    with database(config, write=True) as db:
+        name = db.execute("SELECT conname FROM pg_constraint WHERE conrelid='workflow_memberships'::regclass AND contype='c'").fetchone()['conname']
+        db.execute('ALTER TABLE workflow_memberships DROP CONSTRAINT ' + name)
+        db.execute("ALTER TABLE workflow_memberships ADD CONSTRAINT workflow_memberships_role_check CHECK(role IN('manager','accountant'))")
+        db.execute('ALTER TABLE workflow_invitations DROP COLUMN role')
+    initialize(config)
+    invitation = c.post('/api/workflow/invitations', json={'email': 'pg-viewer@example.ru', 'role': 'viewer'})
+    assert invitation.status_code == 201, invitation.text
+    accepted = c.post('/api/workflow/invitations/accept', json={'token': invitation.json()['token'], 'name': 'PG', 'password': 'Correct-horse-24!'})
+    assert accepted.status_code == 201 and accepted.json()['role'] == 'viewer'
+    assert any(entry['action'] == 'Приглашение в команду' for entry in c.get('/api/audit').json()['items'])
+    book = Workbook()
+    for row in (['Контрагент', 'Номер', 'Дата', 'Срок', 'Сумма', 'Менеджер'], ['PG Север', 'PG-X-1', '01.09.2026', '15.09.2026', '1000', 'Ирина']):
+        book.active.append(row)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    content = base64.b64encode(buffer.getvalue()).decode()
+    preview = c.post('/api/invoices/import/preview', json={'content': content, 'format': 'xlsx'}).json()
+    assert preview['mapping_required'] is True and preview['items'][0]['number'] == 'PG-X-1'
+    assert c.post('/api/invoices/import', json={'content': content, 'format': 'xlsx', 'mapping': preview['mapping']}).json()['imported'] == 1
+    assert c.post('/api/invoices/import/preview', json={'content': content, 'format': 'xlsx'}).json()['profile_applied'] is True
+    pdf = base64.b64encode(b'%PDF-1.4 pg').decode()
+    uploaded = c.post('/api/organizations/documents', json={'kind': 'poa', 'valid_until': str(business_today() + timedelta(days=30)), 'filename': 'poa.pdf', 'content_base64': pdf})
+    assert uploaded.status_code == 201, uploaded.text

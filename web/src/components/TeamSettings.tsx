@@ -1,22 +1,65 @@
 import { t } from '../i18n';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Check, CircleCheck, Mail, Plus, RefreshCw, Users } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CircleCheck,
+  History,
+  KeyRound,
+  Mail,
+  Plus,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
 import { api, dateText, post } from '../api';
 import './workflow.css';
 
+type Role = 'manager' | 'accountant' | 'viewer';
 type Team = {
-  role: 'manager' | 'accountant';
-  members: { id: string; name: string; email: string; role: string }[];
-  invitations: { id: string; email: string; expires_at: string; accepted_at: string | null }[];
+  role: Role;
+  me: string;
+  members: { id: string; name: string; email: string; role: Role }[];
+  invitations: {
+    id: string;
+    email: string;
+    expires_at: string;
+    accepted_at: string | null;
+    role: Role;
+  }[];
+};
+type JournalEntry = {
+  id: string;
+  actor: string;
+  action: string;
+  detail: string;
+  ok: boolean;
+  ip: string;
+  created_at: string;
 };
 type Notify = (text: string, error?: boolean) => void;
 const failure = (error: unknown) =>
   error instanceof Error ? error.message : t('Не удалось загрузить данные. Попробуйте ещё раз.');
+export function roleName(role?: string) {
+  return role === 'manager'
+    ? t('Руководитель')
+    : role === 'viewer'
+      ? t('Наблюдатель')
+      : t('Бухгалтер');
+}
+const roleHints: Record<string, string> = {
+  accountant: t(
+    'Бухгалтер работает с делами и платежами. Согласования и правила остаются у руководителя.'
+  ),
+  viewer: t(
+    'Наблюдатель видит дела, документы, отчёты и журнал, но ничего не меняет. Подходит собственнику или внешнему юристу.'
+  ),
+};
 
 export function TeamSettings({ notify }: { notify: Notify }) {
   const [team, setTeam] = useState<Team | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [inviteRole, setInviteRole] = useState<'accountant' | 'viewer'>('accountant');
   const [inviteLink, setInviteLink] = useState('');
   const reload = useCallback(async () => {
     try {
@@ -36,11 +79,27 @@ export function TeamSettings({ notify }: { notify: Notify }) {
     setBusy(true);
     setError('');
     try {
-      const result = await post<{ token: string }>('/workflow/invitations', { email });
+      const result = await post<{ token: string }>('/workflow/invitations', {
+        email,
+        role: inviteRole,
+      });
       setInviteLink(`${window.location.origin}/app#invite=${encodeURIComponent(result.token)}`);
       form.reset();
       await reload();
-      notify(t('Приглашение создано. Передайте ссылку бухгалтеру.'));
+      notify(t('Приглашение создано. Передайте ссылку сотруднику.'));
+    } catch (e) {
+      setError(failure(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeRole(id: string, role: Role) {
+    setBusy(true);
+    setError('');
+    try {
+      await post(`/workflow/team/${encodeURIComponent(id)}/role`, { role });
+      await reload();
+      notify(t('Роль изменена. Сотрудник войдёт заново с новыми правами.'));
     } catch (e) {
       setError(failure(e));
     } finally {
@@ -64,7 +123,7 @@ export function TeamSettings({ notify }: { notify: Notify }) {
           </div>
         </div>
         <span className="wf-role">
-          {t('Ваша роль:')} {manager ? t('руководитель') : t('бухгалтер')}
+          {t('Ваша роль:')} {roleName(team?.role).toLowerCase()}
         </span>
         <div className="wf-members">
           {team?.members.map((member) => (
@@ -76,18 +135,38 @@ export function TeamSettings({ notify }: { notify: Notify }) {
                 <strong>{member.name || member.email}</strong>
                 <small>{member.email}</small>
               </div>
-              <span>{member.role === 'manager' ? t('Руководитель') : t('Бухгалтер')}</span>
+              {manager && member.id !== team.me ? (
+                <select
+                  className="wf-role-select"
+                  aria-label={t('Роль: {0}', [member.name || member.email])}
+                  value={member.role}
+                  disabled={busy}
+                  onChange={(e) => void changeRole(member.id, e.target.value as Role)}
+                >
+                  <option value="manager">{t('Руководитель')}</option>
+                  <option value="accountant">{t('Бухгалтер')}</option>
+                  <option value="viewer">{t('Наблюдатель')}</option>
+                </select>
+              ) : (
+                <span>{roleName(member.role)}</span>
+              )}
             </div>
           ))}
         </div>
         {manager && (
           <form className="wf-invite-form" onSubmit={invite}>
-            <h3>{t('Пригласить бухгалтера')}</h3>
-            <p>
-              {t(
-                'Бухгалтер работает с делами и платежами. Согласования и правила остаются у руководителя.'
-              )}
-            </p>
+            <h3>{t('Пригласить сотрудника')}</h3>
+            <p>{roleHints[inviteRole]}</p>
+            <label>
+              {t('Роль')}
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'accountant' | 'viewer')}
+              >
+                <option value="accountant">{t('Бухгалтер')}</option>
+                <option value="viewer">{t('Наблюдатель')}</option>
+              </select>
+            </label>
             <label>
               {t('Электронная почта')}
               <input
@@ -95,7 +174,7 @@ export function TeamSettings({ notify }: { notify: Notify }) {
                 name="email"
                 required
                 maxLength={254}
-                placeholder="accountant@company.ru"
+                placeholder="name@company.ru"
               />
             </label>
             <button className="button button-white" disabled={busy}>
@@ -107,7 +186,7 @@ export function TeamSettings({ notify }: { notify: Notify }) {
         {inviteLink && (
           <div className="wf-invite-link">
             <label>
-              {t('Ссылка для приглашённого бухгалтера')}
+              {t('Ссылка для приглашённого сотрудника')}
               <input readOnly value={inviteLink} onFocus={(e) => e.currentTarget.select()} />
             </label>
             <p>{t('Передайте ссылку лично. Вход выполняется с указанным в приглашении email.')}</p>
@@ -120,7 +199,9 @@ export function TeamSettings({ notify }: { notify: Notify }) {
               .filter((invitation) => !invitation.accepted_at)
               .map((invitation) => (
                 <div key={invitation.id}>
-                  <span>{invitation.email}</span>
+                  <span>
+                    {invitation.email} · {roleName(invitation.role).toLowerCase()}
+                  </span>
                   <small>
                     {new Date(invitation.expires_at).getTime() < Date.now()
                       ? t('Истекло')
@@ -131,7 +212,144 @@ export function TeamSettings({ notify }: { notify: Notify }) {
           </div>
         )}
       </section>
+      <PasswordForm notify={notify} />
+      {(team?.role === 'manager' || team?.role === 'viewer') && <Journal />}
     </div>
+  );
+}
+
+function PasswordForm({ notify }: { notify: Notify }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    if (data.get('new_password') !== data.get('repeat')) {
+      setError(t('Новые пароли не совпадают'));
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await post('/auth/password', {
+        current_password: data.get('current_password'),
+        new_password: data.get('new_password'),
+      });
+      form.reset();
+      notify(t('Пароль изменён. На других устройствах нужно войти заново.'));
+    } catch (e) {
+      setError(failure(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="wf-panel" aria-label={t('Пароль')}>
+      <div className="wf-panel-title">
+        <KeyRound size={21} />
+        <div>
+          <h2>{t('Пароль')}</h2>
+          <p>{t('Смена пароля для вашего входа. Другие устройства выйдут из кабинета.')}</p>
+        </div>
+      </div>
+      <form className="wf-password-form" onSubmit={(event) => void submit(event)}>
+        <label>
+          {t('Текущий пароль')}
+          <input type="password" name="current_password" autoComplete="current-password" required />
+        </label>
+        <label>
+          {t('Новый пароль')}
+          <input
+            type="password"
+            name="new_password"
+            autoComplete="new-password"
+            minLength={12}
+            maxLength={128}
+            required
+          />
+        </label>
+        <label>
+          {t('Новый пароль ещё раз')}
+          <input
+            type="password"
+            name="repeat"
+            autoComplete="new-password"
+            minLength={12}
+            maxLength={128}
+            required
+          />
+        </label>
+        {error && (
+          <p className="wf-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="button button-white" disabled={busy}>
+          {busy ? t('Сохраняем…') : t('Сменить пароль')}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function journalTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Europe/Moscow',
+      }).format(date);
+}
+function Journal() {
+  const [items, setItems] = useState<JournalEntry[] | null>(null);
+  const [error, setError] = useState('');
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    api<{ items: JournalEntry[] }>('/audit?limit=200')
+      .then((result) => setItems(result.items))
+      .catch((e) => setError(failure(e)));
+  }, []);
+  const shown = all ? items || [] : (items || []).slice(0, 15);
+  return (
+    <section className="wf-panel wf-journal" aria-label={t('Журнал входов и действий')}>
+      <div className="wf-panel-title">
+        <History size={21} />
+        <div>
+          <h2>{t('Журнал входов и действий')}</h2>
+          <p>{t('Кто входил и что менял в этой организации. Время московское.')}</p>
+        </div>
+      </div>
+      {error && (
+        <div className="wf-error" role="alert">
+          {error}
+        </div>
+      )}
+      {items && items.length === 0 && <p className="wf-muted">{t('Записей пока нет.')}</p>}
+      {shown.length > 0 && (
+        <ol className="wf-journal-list">
+          {shown.map((item) => (
+            <li key={item.id} className={item.ok ? '' : 'is-refused'}>
+              <time dateTime={item.created_at}>{journalTime(item.created_at)}</time>
+              <div>
+                <strong>{t(item.action)}</strong>
+                {!item.ok && <em>{t('отклонено')}</em>}
+                <small>{item.actor}</small>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {items && items.length > 15 && !all && (
+        <button className="button button-white" onClick={() => setAll(true)}>
+          {t('Показать все записи')}
+        </button>
+      )}
+    </section>
   );
 }
 

@@ -27,12 +27,12 @@ from .workflow_delivery import smtp_configured, send_email, message_id
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS workflow_memberships (
  user_id TEXT PRIMARY KEY REFERENCES users(id),tenant_id TEXT NOT NULL REFERENCES tenants(id),
- role TEXT NOT NULL CHECK(role IN('manager','accountant')),created_at TEXT NOT NULL
+ role TEXT NOT NULL CHECK(role IN('manager','accountant','viewer')),created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workflow_invitations (
  id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL REFERENCES tenants(id),email TEXT NOT NULL,
  token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,accepted_at TEXT,created_by TEXT NOT NULL,
- created_at TEXT NOT NULL
+ created_at TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'accountant'
 );
 CREATE TABLE IF NOT EXISTS workflow_contracts (
  id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,counterparty_id TEXT NOT NULL,number TEXT NOT NULL,
@@ -93,6 +93,7 @@ def initialize_schema(connection):
     for statement in SCHEMA_SQL.split(';'):
         if statement.strip():
             connection.execute(statement)
+    migrate_roles(connection)
     from .workflow_mailbox import initialize_schema as initialize_mailbox
     initialize_mailbox(connection)
     # New organization creators are managers by default; invited users always
@@ -100,6 +101,33 @@ def initialize_schema(connection):
     connection.execute("""INSERT INTO workflow_memberships(user_id,tenant_id,role,created_at)
         SELECT id,tenant_id,'manager',created_at FROM users WHERE 1=1
         ON CONFLICT(user_id) DO NOTHING""")
+
+
+ROLES = ('manager', 'accountant', 'viewer')
+ROLE_CHECK = "CHECK(role IN('manager','accountant','viewer'))"
+
+
+def migrate_roles(connection):
+    """Databases created before the viewer role: widen the role check and give invitations a role."""
+    if type(connection).__module__.endswith('storage_pg'):
+        for row in connection.execute("SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='workflow_memberships'::regclass AND contype='c'").fetchall():
+            if 'role' in row['definition'] and 'viewer' not in row['definition'] and re.fullmatch(r'[a-z0-9_]+', row['conname']):
+                connection.execute('ALTER TABLE workflow_memberships DROP CONSTRAINT ' + row['conname'])
+                connection.execute('ALTER TABLE workflow_memberships ADD CONSTRAINT workflow_memberships_role_check ' + ROLE_CHECK)
+        has_role = connection.execute("SELECT 1 FROM information_schema.columns WHERE table_name='workflow_invitations' AND column_name='role'").fetchone()
+    else:
+        definition = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workflow_memberships'").fetchone()[0]
+        if "'viewer'" not in definition:
+            # SQLite cannot change a CHECK in place; nothing references this table.
+            connection.execute(f'''CREATE TABLE workflow_memberships_roles (
+ user_id TEXT PRIMARY KEY REFERENCES users(id),tenant_id TEXT NOT NULL REFERENCES tenants(id),
+ role TEXT NOT NULL {ROLE_CHECK},created_at TEXT NOT NULL)''')
+            connection.execute('INSERT INTO workflow_memberships_roles(user_id,tenant_id,role,created_at) SELECT user_id,tenant_id,role,created_at FROM workflow_memberships')
+            connection.execute('DROP TABLE workflow_memberships')
+            connection.execute('ALTER TABLE workflow_memberships_roles RENAME TO workflow_memberships')
+        has_role = any(row[1] == 'role' for row in connection.execute('PRAGMA table_info(workflow_invitations)'))
+    if not has_role:
+        connection.execute("ALTER TABLE workflow_invitations ADD COLUMN role TEXT NOT NULL DEFAULT 'accountant'")
 
 
 def membership_role(connection, user):
@@ -135,8 +163,13 @@ class PolicyInput(Input):
         return self
 
 
+class RoleInput(Input):
+    role: Literal['manager', 'accountant', 'viewer']
+
+
 class InvitationInput(Input):
     email: str = Field(max_length=254)
+    role: Literal['accountant', 'viewer'] = 'accountant'
     @field_validator('email')
     @classmethod
     def email_valid(cls, value): return valid_email(value)
@@ -591,8 +624,24 @@ def create_router(ctx):
         from .organizations import team as team_rows
         with database(ctx.config) as c:
             members = [dict(id=row['id'], name=row['name'], email=row['email'], role=membership_role(c, row)) for row in team_rows(c, user['tenant_id'])]
-            invitations = [{key: row[key] for key in ('id', 'email', 'expires_at', 'accepted_at')} for row in c.execute('SELECT * FROM workflow_invitations WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],))]
-            return dict(role=membership_role(c, user), members=members, invitations=invitations)
+            invitations = [{key: row[key] for key in ('id', 'email', 'expires_at', 'accepted_at', 'role')} for row in c.execute('SELECT * FROM workflow_invitations WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],))]
+            return dict(role=membership_role(c, user), me=user['id'], members=members, invitations=invitations)
+
+    @router.post('/team/{member_id}/role')
+    def change_role(member_id: str, data: RoleInput, user=Depends(ctx.get_user)):
+        from .organizations import team as team_rows
+        with database(ctx.config, write=True) as c:
+            require_manager(c, user)
+            if member_id == user['id']:
+                f.fail(409, 'Свою роль может изменить другой руководитель')
+            member = next((row for row in team_rows(c, user['tenant_id']) if row['id'] == member_id), None)
+            if not member:
+                f.fail(404, 'Сотрудник не найден')
+            for table in ('workflow_memberships', 'organization_memberships'):
+                c.execute(f'UPDATE {table} SET role=? WHERE user_id=? AND tenant_id=?', (data.role, member_id, user['tenant_id']))
+            # A role change ends the member's open sessions, so new rights apply at once.
+            c.execute('DELETE FROM sessions WHERE user_id=?', (member_id,))
+            return dict(id=member_id, role=membership_role(c, dict(id=member_id, tenant_id=user['tenant_id'])))
 
     @router.post('/invitations', status_code=201)
     def invite(data: InvitationInput, user=Depends(ctx.get_user)):
@@ -603,13 +652,14 @@ def create_router(ctx):
                 f.fail(409, 'Этот email уже зарегистрирован; перенос между организациями запрещён')
             expires = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
             key = f.uid()
-            c.execute('INSERT INTO workflow_invitations(id,tenant_id,email,token_hash,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?,?)', (key, user['tenant_id'], data.email, hashlib.sha256(token.encode()).hexdigest(), expires, user['id'], f.timestamp()))
-            return dict(id=key, email=data.email, token=token, expires_at=expires)
+            c.execute('INSERT INTO workflow_invitations(id,tenant_id,email,token_hash,expires_at,created_by,created_at,role) VALUES(?,?,?,?,?,?,?,?)', (key, user['tenant_id'], data.email, hashlib.sha256(token.encode()).hexdigest(), expires, user['id'], f.timestamp(), data.role))
+            return dict(id=key, email=data.email, token=token, expires_at=expires, role=data.role)
 
     @router.post('/invitations/accept', status_code=201)
     def accept(data: AcceptInput):
         # Invitation possession authorizes only the fixed email/tenant and the
-        # accountant role. It never moves an existing account across tenants.
+        # role chosen by the manager (accountant or viewer, never manager).
+        # It never moves an existing account across tenants.
         password_hash = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2).hash(data.password)
         try:
             with database(ctx.config, write=True) as c:
@@ -620,12 +670,13 @@ def create_router(ctx):
                     f.fail(409, 'Аккаунт уже существует; войдите с существующими данными')
                 key, stamp = f.uid(), f.timestamp()
                 c.execute('INSERT INTO users VALUES(?,?,?,?,?,?)', (key, row['tenant_id'], data.name, row['email'], password_hash, stamp))
-                c.execute("INSERT INTO workflow_memberships VALUES(?,?,'accountant',?)", (key, row['tenant_id'], stamp))
+                role = row['role'] if row['role'] in ('accountant', 'viewer') else 'accountant'
+                c.execute('INSERT INTO workflow_memberships VALUES(?,?,?,?)', (key, row['tenant_id'], role, stamp))
                 if data.personal_data_consent is True:
                     c.execute('INSERT INTO personal_data_consents(user_id,tenant_id,document_version,accepted_at) VALUES(?,?,?,?)', (key, row['tenant_id'], data.consent_version, stamp))
                 c.execute('UPDATE workflow_invitations SET accepted_at=? WHERE id=? AND accepted_at IS NULL', (stamp, row['id']))
                 company = c.execute('SELECT company FROM tenants WHERE id=?', (row['tenant_id'],)).fetchone()['company']
-                return dict(user=dict(id=key, name=data.name, email=row['email'], company=company), role='accountant', login_required=True)
+                return dict(user=dict(id=key, name=data.name, email=row['email'], company=company), role=role, login_required=True)
         except sqlite3.IntegrityError:
             f.fail(409, 'Приглашение уже использовано или аккаунт существует')
 

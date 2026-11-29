@@ -643,7 +643,21 @@ export function DebtorCard({
 
       {tab === 'documents' && !debtor.read_only && !debtor.legacy_review_required && (
         <div className="rc-card">
-          <h2>{t('Претензии и заявления')}</h2>
+          <div className="rc-card-head">
+            <h2>{t('Претензии и заявления')}</h2>
+            <a
+              className="button button-outline"
+              href={`/api/recovery/debtors/${id}/package${caseQuery(debtor)}`}
+            >
+              <Download size={14} />
+              {t('Скачать пакет для суда')}
+            </a>
+          </div>
+          <p className="rc-muted">
+            {t(
+              'В архиве: последние версии заявлений, файлы по долгу, действующие документы организации и опись с тем, что ещё проверить.'
+            )}
+          </p>
           {kinds.length > 0 && (
             <div className="rc-action-list">
               {kinds.map(([kind, item]) => (

@@ -2377,3 +2377,95 @@ button:disabled {
   max-width: 100%;
   flex-wrap: wrap;
 }
+.wf-role-select {
+  flex-shrink: 0;
+  max-width: 46%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.wf-invite-form select {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+.wf-journal-list {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0;
+}
+.wf-journal-list > li {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.wf-journal-list time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wf-journal-list strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.wf-journal-list em {
+  margin-left: 8px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--danger-ink);
+}
+.wf-journal-list small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .wf-journal-list > li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+.wf-password-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  margin-top: 16px;
+}
+.wf-password-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.wf-password-form input {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+.wf-password-form .wf-error {
+  grid-column: 1 / -1;
+}
+.wf-password-form .button {
+  justify-self: start;
+}

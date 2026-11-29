@@ -457,3 +457,22 @@ test('reconciliation shows a derived balance and a settled invoice accepts a rea
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.ops-ledger-summary')).toContainText(/100\s?₽/);
 });
+
+test('Excel register finds the header row, asks to confirm columns and remembers them', async ({
+  page,
+}) => {
+  await register(page);
+  await openRegistry(page);
+  await page.getByRole('button', { name: 'Загрузить реестр', exact: true }).first().click();
+  await page.locator('input[type="file"]').setInputFiles('e2e/fixtures/register.xlsx');
+  const columns = page.getByRole('region', { name: 'Столбцы файла' });
+  await expect(columns.getByLabel('Заголовки в строке')).toHaveValue('3');
+  await expect(columns.getByText('Не загружаем: № п/п, Менеджер')).toBeVisible();
+  await expect(page.getByText('2 счетов в файле')).toBeVisible();
+  await page.getByRole('button', { name: /^Импортировать/ }).click();
+  await expect(page.getByRole('button', { name: 'ООО Excel Юг' }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Загрузить реестр', exact: true }).first().click();
+  await page.locator('input[type="file"]').setInputFiles('e2e/fixtures/register.xlsx');
+  await expect(page.getByText('Применили сохранённую настройку для этой выгрузки.')).toBeVisible();
+  await expect(page.getByText(/повтор/i).first()).toBeVisible();
+});

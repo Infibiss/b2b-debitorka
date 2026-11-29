@@ -13,10 +13,12 @@ import json
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from urllib.parse import quote
 from fastapi.responses import Response
 from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 
+from . import org_documents
 from . import finance as f
 from . import recovery_rules as rules
 from . import recovery_templates as templates
@@ -361,13 +363,18 @@ def tenant_context(connection, tenant):
     return dict(legacy_assigned={row['counterparty_id'] for row in connection.execute('SELECT counterparty_id FROM recovery_legacy_assignments WHERE tenant_id=?', (tenant,))},
                 case_archived={row['case_id'] for row in connection.execute('SELECT case_id FROM recovery_case_archives WHERE tenant_id=?', (tenant,))}, evidence=evidence, checks=latest_registry_checks(connection, tenant), automation=get_automation(connection, tenant),
                 organization=get_organization(connection, tenant), today=business_today(),
+                poa_uploaded=org_documents.has_valid_poa(connection, tenant),
                 states={row['counterparty_id']: dict(row) for row in connection.execute('SELECT * FROM recovery_debtors WHERE tenant_id=?', (tenant,))},
                 counterparties={row['id']: dict(row) for row in connection.execute('SELECT * FROM finance_counterparties WHERE tenant_id=?', (tenant,))},
                 archived={row['counterparty_id'] for row in connection.execute('SELECT counterparty_id FROM recovery_archive WHERE tenant_id=?', (tenant,))})
 
 
-def has_poa(organization):
-    return bool(organization.get('poa_number'))
+def has_poa(organization, uploaded=False, today=None):
+    """A valid power of attorney: an uploaded current one, or a number whose validity has not ended."""
+    if uploaded:
+        return True
+    until = organization.get('poa_valid_until')
+    return bool(organization.get('poa_number')) and (not until or until >= (today or business_today()).isoformat())
 
 
 def summarize(debtor_id, invoices, context, *, state=None):
@@ -380,7 +387,7 @@ def summarize(debtor_id, invoices, context, *, state=None):
     evidence_rows = [row for item in open_invoices for row in context['evidence'].get(item['id'], [])]
     details = json.loads(state.get('details_json') or '{}')
     evidence = rules.evidence_report([item['id'] for item in open_invoices], evidence_rows,
-                                     has_poa=has_poa(context['organization']), claim_proof=bool(state.get('claim_reference')))
+                                     has_poa=has_poa(context['organization'], context.get('poa_uploaded')), claim_proof=bool(state.get('claim_reference')))
     return dict(id=debtor_id, name=counterparty['name'], inn=counterparty['inn'], email=counterparty['email'],
                 hold=bool(counterparty['hold']), contact_allowed=bool(counterparty['contact_allowed']),
                 status=status, status_label=rules.STATUSES[status][1], stage=rules.stage_of(status), custom_status=state['custom_status'],
@@ -644,7 +651,7 @@ def onboarding(connection, tenant, context, debtors):
         dict(key='organization', label='Заполнить реквизиты компании', hint='Они подставятся в претензии и заявления.', done=all(organization.get(key) for key in required), target='settings:organization'),
         dict(key='debtors', label='Загрузить должников', hint='Excel-реестр или выгрузка из 1С.', done=bool(debtors), target='debtors:import'),
         dict(key='evidence', label='Добавить документы по долгу', hint='Договор и акт или УПД: без них суд не примет долг.', done=any(item['evidence_score'] >= 50 for item in debtors), target='debtors'),
-        dict(key='poa', label='Указать доверенность представителя', hint='Обычная письменная доверенность с печатью.', done=has_poa(organization), target='settings:organization'),
+        dict(key='poa', label='Указать доверенность представителя', hint='Обычная письменная доверенность с печатью: загрузите скан со сроком действия.', done=has_poa(organization, context.get('poa_uploaded')), target='settings:organization'),
         dict(key='mail', label='Подключить почту для писем должникам', hint='Письма будут уходить с вашего адреса.', done=smtp_configured(tenant), target='settings:connections'),
         dict(key='automation', label='Утвердить правила автоматизации', hint='С какой суммы и как часто писать.', done=bool(policy_saved), target='settings:automation'),
     ]
@@ -706,6 +713,67 @@ def promised_amount(debtor):
 def mail_ready(tenant):
     from .workflow_delivery import smtp_configured
     return smtp_configured(tenant)
+
+
+def safe_name(text, limit=80):
+    cleaned = ''.join(ch if ch.isalnum() or ch in ' .,-_№()«»' else '_' for ch in str(text)).strip(' .')
+    return (cleaned or 'документ')[:limit]
+
+
+def court_package_zip(view, context, generated, evidence, numbers, org):
+    """Generated claims, the debt documents and the organisation's documents, with an inventory."""
+    import io
+    import zipfile
+    today = context['today']
+    lines = [f"Пакет документов: {view['name']}" + (f", ИНН {view['inn']}" if view['inn'] else ''), f'Собран {today.strftime("%d.%m.%Y")} в Mandato.', '']
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        lines.append('1. Заявления и претензии')
+        for index, row in enumerate(generated, 1):
+            name = f"1 Заявления/{index:02d} {safe_name(row['title'])} (версия {row['version']}).docx"
+            archive.writestr(name, base64.b64decode(row['content']))
+            lines.append(f"   — {row['title']}, версия {row['version']}")
+        if not generated:
+            lines.append('   — пока нет: подготовьте заявление в карточке должника')
+        lines += ['', '2. Документы по долгу']
+        for index, row in enumerate(evidence, 1):
+            content = base64.b64decode(row['content_base64'])
+            if hashlib.sha256(content).hexdigest() != row['sha256']:
+                continue
+            label = rules.EVIDENCE_LABELS.get(row['kind'], 'Документ')
+            extension = row['filename'][row['filename'].rfind('.'):] if '.' in row['filename'] else ''
+            archive.writestr(f"2 Документы по долгу/{index:02d} счёт {safe_name(numbers.get(row['invoice_id'], ''), 30)} — {safe_name(row['reference'] or label)}{extension}", content)
+            lines.append(f"   — счёт {numbers.get(row['invoice_id'], '')}: {row['reference'] or label}")
+        if not evidence:
+            lines.append('   — файлов нет')
+        lines += ['', '3. Документы организации']
+        for kind, row in org.items():
+            try:
+                content = org_documents.file_content(row)
+            except ValueError:
+                continue
+            extension = row['filename'][row['filename'].rfind('.'):] if '.' in row['filename'] else ''
+            archive.writestr(f"3 Документы организации/{safe_name(org_documents.KINDS[kind])}{extension}", content)
+            note = f" № {row['number']}" if row['number'] else ''
+            note += f", действует до {date.fromisoformat(row['valid_until']).strftime('%d.%m.%Y')}" if row['valid_until'] else ''
+            lines.append(f"   — {org_documents.KINDS[kind]}{note}")
+        if not org:
+            lines.append('   — не загружены: добавьте их в «Настройки → Реквизиты компании»')
+        warnings = []
+        if not has_poa(context['organization'], 'poa' in org, today):
+            warnings.append('Нет действующей доверенности представителя.')
+        if 'appointment' not in org:
+            warnings.append('Нет приказа или решения о назначении руководителя: суд может запросить подтверждение полномочий.')
+        egrul = org.get('egrul')
+        if egrul and egrul['issued_on'] and (today - date.fromisoformat(egrul['issued_on'])).days > org_documents.EGRUL_FRESH_DAYS:
+            warnings.append('Выписке из ЕГРЮЛ больше 30 дней: лучше заказать свежую.')
+        for key in view['_evidence']['missing']:
+            if key != 'power_of_attorney':
+                warnings.append('Не хватает: ' + rules.EVIDENCE_LABELS[key].lower() + '.')
+        warnings.append('Выписку из ЕГРЮЛ на должника приложите свежую, не старше 30 дней.')
+        lines += ['', 'Проверьте перед подачей:'] + ['   — ' + item for item in warnings]
+        archive.writestr('Опись.txt', '\ufeff' + '\r\n'.join(lines))
+    return buffer.getvalue()
 
 
 def document_title(kind, custom):
@@ -812,6 +880,27 @@ def create_router(ctx):
                                    documents=[row | dict(title=document_title(row['kind'], custom)) for row in documents], custom_templates=[dict(kind='custom:' + key, title=value['title'], stage=value['stage']) for key, value in custom.items()],
                                    register=register, financing=financing, mail_connected=mail_ready(tenant), **fields)
 
+    @router.get('/debtors/{debtor_id}/package')
+    def court_package(debtor_id: str, case_id: str | None = None, user=Depends(ctx.get_user)):
+        tenant = user['tenant_id']
+        with ctx.database(ctx.config) as c:
+            view, context = load_view(c, tenant, debtor_id, case_id)
+            custom = {row['id']: dict(row) for row in c.execute('SELECT id,title,stage FROM recovery_custom_templates WHERE tenant_id=?', (tenant,))}
+            latest = {}
+            for row in scoped_records(c, tenant, debtor_id, 'recovery_documents', 'id,kind,version,created_at', case_id=view.get('case_id')):
+                latest.setdefault(row['kind'], row)
+            generated = [dict(row) | dict(content=c.execute('SELECT content_base64 FROM recovery_documents WHERE id=? AND tenant_id=?', (row['id'], tenant)).fetchone()['content_base64'],
+                                          title=document_title(row['kind'], custom)) for row in latest.values()]
+            open_ids = [item['id'] for item in view['_invoices'] if item['balance'] > 0] or [item['id'] for item in view['_invoices']]
+            numbers = {item['id']: item['number'] for item in view['_invoices']}
+            evidence = [dict(row) for invoice_id in open_ids for row in c.execute(
+                "SELECT invoice_id,kind,reference,filename,content_base64,sha256 FROM portfolio_evidence WHERE tenant_id=? AND invoice_id=? AND filename!='' ORDER BY created_at,id", (tenant, invoice_id))]
+            org = org_documents.current(c, tenant, context['today'])
+        content = court_package_zip(view, context, generated, evidence, numbers, org)
+        return Response(content, media_type='application/zip', headers={
+            'Content-Disposition': "attachment; filename=\"mandato-package.zip\"; filename*=UTF-8''" + quote(f"Пакет для суда — {view['name']}.zip"[:150]),
+            'Cache-Control': 'private, no-store'})
+
     @router.post('/debtors/{debtor_id}/legacy-assignment')
     def assign_legacy(debtor_id: str, case_id: str, user=Depends(ctx.get_user)):
         manager(user)
@@ -886,6 +975,20 @@ def create_router(ctx):
         with ctx.database(ctx.config) as c:
             saved = get_organization(c, user['tenant_id'])
         return dict(full_name=user['company']) | {key: value for key, value in saved.items() if value}
+
+    @router.get('/organization/lookup')
+    def lookup_organization(inn: Annotated[str, Query(pattern=r'^(\d{10}|\d{12})$')], user=Depends(ctx.get_user)):
+        from . import integration_providers as providers
+        settings = providers.binding(user['tenant_id'], 'dadata')
+        if not providers.configured(settings, 'dadata'):
+            ctx.problem(503, 'Поиск по ИНН пока не подключён. Заполните реквизиты вручную')
+        try:
+            found = providers.read_party(settings, inn)
+        except providers.ProviderUnavailable:
+            ctx.problem(502, 'Реестр сейчас не отвечает. Попробуйте позже или заполните реквизиты вручную')
+        if not found:
+            ctx.problem(404, 'Организация с таким ИНН не найдена')
+        return found
 
     @router.put('/organization')
     def save_organization(data: Organization, user=Depends(ctx.get_user)):
