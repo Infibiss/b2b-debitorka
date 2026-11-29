@@ -6,6 +6,7 @@ All amounts are integer kopeks. No function in this module touches the database.
 """
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from .legal import ORDER_LIMIT, arbitration_fee
@@ -131,11 +132,23 @@ def debtor_kind(inn):
     return 'sole_proprietor' if len(inn or '') == 12 else 'company' if len(inn or '') == 10 else 'unknown'
 
 
+def award_remaining(details, balance):
+    """Unpaid part of the court award: interest and duty stay owed after the invoices are paid."""
+    total = details.get('award_total')
+    if not total:
+        return None
+    paid_since = max(0, (details.get('award_balance') or 0) - balance)
+    return max(0, total - paid_since)
+
+
 def effective_status(state, today, balance, automation):
     """Status as of today: time and money move a debtor without a stored write."""
     status = state['status']
     if balance <= 0 and status in OPEN_STATUSES:
-        return 'paid'
+        details = state.get('details_json')
+        remaining = award_remaining(json.loads(details) if isinstance(details, str) else (details or {}), balance)
+        if not remaining:
+            return 'paid'
     if status == 'promise' and state.get('promise_date'):
         grace = timedelta(days=automation.get('payment_control_days', 3))
         if date.fromisoformat(state['promise_date']) + grace < today:
@@ -353,7 +366,10 @@ _NEXT = {
 }
 
 
-def next_step(status, *, evidence, route=None, copy_sent=True, paid_in_court=False):
+def next_step(status, *, evidence, route=None, copy_sent=True, paid_in_court=False, award_left=None):
+    if award_left:
+        return dict(action='settle', label=ACTION_LABELS.get('settle'), urgency='soon',
+                    reason=f'Счета оплачены, по судебному акту ещё {award_left} ₽: проценты и пошлина. Если должник заплатил и их, нажмите «Закрыть по соглашению».')
     if paid_in_court:
         return dict(action=None, label=None, urgency='today',
                     reason='Должник оплатил после подачи в суд. Подайте отказ от иска или уточните требования; госпошлину можно взыскать с должника (ст. 110 АПК РФ).')

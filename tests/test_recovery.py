@@ -106,7 +106,11 @@ def test_full_court_order_path_ends_paid(client):
     act(client, key, 'send_bank', reference='Банк 1')
     assert detail(client, key)['stage'] == 'enforcement'
     assert client.post(f"/api/invoices/{item['id']}/payments", json=dict(amount=item['balance'], paid_on=today, reference='оплата')).status_code in (200, 201)
-    assert detail(client, key)['status'] == 'paid'
+    # The invoices are paid; interest and duty awarded by the order are still owed.
+    card = detail(client, key)
+    assert card['status'] == 'sent_bank' and 'Закрыть по соглашению' in card['next_step']['reason']
+    act(client, key, 'settle', note='Должник оплатил проценты и пошлину')
+    assert detail(client, key)['status'] == 'settled'
     assert {row['kind'] for row in detail(client, key)['documents']} == {'claim', rules.COURT_ORDER}
 
 

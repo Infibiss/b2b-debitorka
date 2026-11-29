@@ -381,6 +381,12 @@ def tenant_context(connection, tenant):
                 archived={row['counterparty_id'] for row in connection.execute('SELECT counterparty_id FROM recovery_archive WHERE tenant_id=?', (tenant,))})
 
 
+def award(state, balance):
+    """What the court awards by default: the claim price (debt and interest) plus the paid duty."""
+    total = (state.get('claim_amount') or balance) + (state.get('duty_amount') or 0)
+    return dict(award_total=total, award_balance=balance)
+
+
 def has_poa(organization, uploaded=False, today=None):
     """A valid power of attorney: an uploaded current one, or a number whose validity has not ended."""
     if uploaded:
@@ -410,7 +416,8 @@ def summarize(debtor_id, invoices, context, *, state=None):
                 case_number=state.get('case_number') or '', writ_number=state.get('writ_number') or '', court_name=details.get('court_name') or '', duty_amount=state.get('duty_amount'),
                 stage_changed_at=state.get('stage_changed_at'), evidence_score=evidence['score'], steps=rules.steps(status),
                 next_step=rules.next_step(status, evidence=evidence, route=state.get('route'), copy_sent=bool(details.get('copy_sent_on')),
-                                          paid_in_court=status == 'paid' and bool(state.get('filed_on')) and not state.get('has_court_act')), updated_at=state['updated_at'],
+                                          paid_in_court=status == 'paid' and bool(state.get('filed_on')) and not state.get('has_court_act'),
+                                          award_left=money(rules.award_remaining(details, balance)) if balance <= 0 and status != 'paid' and rules.award_remaining(details, balance) else None), updated_at=state['updated_at'],
                 _state=state, _evidence=evidence, _invoices=invoices)
 
 
@@ -491,7 +498,9 @@ def document_values(view, organization, *, duty=None):
         'case_number': state.get('case_number'), 'act_on': day(state.get('act_on')), 'writ_number': state.get('writ_number'), 'writ_on': day(state.get('writ_on')),
         'bank.name': details.get('bank_name'), 'calculation': calculation_text(invoices, today), 'contact_person': details.get('contact_person'),
         'balance_words': rubles_in_words(view['balance']), 'claim_total_words': rubles_in_words(claim_total),
-        'order_duty': money(details.get('order_duty_paid') or 0), 'decision_on': day(details.get('decision_on') or state.get('act_on')),
+        'order_duty': money(details.get('order_duty_paid') or 0),
+        'award_total': money(details.get('award_total') or 0),
+        'enforcement_amount': money(rules.award_remaining(details, view['balance']) if details.get('award_total') else view['balance']), 'decision_on': day(details.get('decision_on') or state.get('act_on')),
         'cedent': details.get('cedent'), 'copy_reference': details.get('copy_reference'),
         'pay_by': day(today + timedelta(days=int(state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS))),
     }, claim_total
@@ -642,7 +651,8 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
     elif action in ('accepted', 'order_issued'):
         values = dict(case_number=data.case_number)
         if action == 'order_issued':
-            values |= dict(act_on=str(data.act_on), has_court_act=1)
+            details |= award(state, view['balance'])
+            values |= dict(act_on=str(data.act_on), has_court_act=1, details_json=json.dumps(details, ensure_ascii=False))
         detail = data.case_number
     elif action == 'order_cancelled':
         # The duty paid for the order is offset against the lawsuit duty: keep it.
@@ -653,7 +663,7 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
                       details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'decision_won':
         # The decision date stays when the entry-into-force date is recorded later.
-        details |= dict(decision_on=str(data.act_on))
+        details |= dict(decision_on=str(data.act_on)) | award(state, view['balance'])
         values = dict(act_on=str(data.act_on), details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'in_force':
         values = dict(act_on=str(data.act_on), has_court_act=1)

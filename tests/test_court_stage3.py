@@ -86,3 +86,23 @@ def test_payment_after_filing_asks_to_withdraw_or_reduce(client):
     assert paid.status_code == 200, paid.text
     card = detail(client, key)
     assert card['status'] == 'paid' and 'отказ от иска' in card['next_step']['reason']
+
+
+def test_enforcement_uses_the_unpaid_part_of_the_award(client):
+    key, item = ready(client)
+    to_filing(client, key, 'court_order')
+    card = detail(client, key)
+    duty, claim = card['duty_amount'], values(client, key)
+    act(client, key, 'file', filed_on=TODAY, reference='Мой арбитр 3')
+    act(client, key, 'order_issued', case_number='А40-9/2026', act_on=TODAY)
+    current = values(client, key)
+    award = detail(client, key)['details']['award_total']
+    assert award >= item['balance'] + duty
+    assert current['enforcement_amount'] == recovery.money(award)
+    # The invoices are paid, but interest and duty from the order are still owed.
+    paid = client.post(f"/api/invoices/{item['id']}/payments", json={'amount': item['balance'], 'paid_on': TODAY, 'reference': 'bank'})
+    assert paid.status_code == 200, paid.text
+    card = detail(client, key)
+    assert card['status'] == 'order_issued'
+    assert values(client, key)['enforcement_amount'] == recovery.money(award - item['balance'])
+    assert claim is not None

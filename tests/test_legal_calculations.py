@@ -1,6 +1,8 @@
 """Independent monetary examples: no provider calls and no working database."""
 import importlib
 import importlib.util
+import json
+from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 
 import pytest
@@ -17,8 +19,11 @@ def calc(**changes):
     return legal().calculate_debt(**data)
 
 
-def test_official_cache_has_versioned_2026_changes_and_actual_latest_rate():
-    rules = legal().rules()
+def test_official_cache_has_versioned_2026_changes_and_actual_latest_rate(monkeypatch):
+    # The shipped history, not a cache another test may have refreshed live.
+    module = legal()
+    monkeypatch.setattr(module, "RATE_CACHE", json.loads(Path(module.__file__).with_name("legal_rates.json").read_text(encoding="utf-8")))
+    rules = module.rules()
     assert rules["rates_verified_through"] == "2026-10-24"
     assert rules["rates_source"].startswith("https://www.cbr.ru/")
     rates = {row["from_on"]: row["annual_percent"] for row in rules["rate_periods"]}

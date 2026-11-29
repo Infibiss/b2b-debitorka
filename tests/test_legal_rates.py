@@ -1,5 +1,6 @@
 """Trusted fixed-host refresh; synthetic transport responses, no network."""
-import copy
+import json
+from pathlib import Path
 import importlib
 import sqlite3
 from datetime import date
@@ -16,7 +17,9 @@ def test_trusted_rate_refresh_is_implemented():
 @pytest.fixture
 def rates(tmp_path,monkeypatch):
     module=importlib.import_module("server.legal")
-    monkeypatch.setattr(module,"RATE_CACHE",copy.deepcopy(module.RATE_CACHE))
+    # Start from the shipped history: an earlier test may have refreshed the module cache live.
+    bundled=json.loads((Path(module.__file__).with_name("legal_rates.json")).read_text(encoding="utf-8"))
+    monkeypatch.setattr(module,"RATE_CACHE",bundled)
     monkeypatch.setattr(module,"business_today",lambda:date(2026,10,25))
     connection=sqlite3.connect(tmp_path/'rates.db');connection.row_factory=sqlite3.Row
     module.initialize_schema(connection)
