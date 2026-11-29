@@ -496,6 +496,8 @@ export function DebtorCard({
   const closing = debtor.actions.filter((action) =>
     ['settle', 'write_off', 'withdraw'].includes(action)
   );
+  // After a court act the court checklist and route estimate no longer apply.
+  const beforeCourtAct = !debtor.award && ['pretrial', 'court'].includes(debtor.stage);
   const canRun = (action: string) => isManager || !meta.actions[action].manager_only;
   const kinds = [
     ...Object.entries(meta.document_kinds).filter(([, kind]) => kind.stage === debtor.stage),
@@ -633,23 +635,25 @@ export function DebtorCard({
               }}
             />
           )}
-          <section className="rc-card">
-            <h2>{t('Готовность к суду: {0}%', [debtor.evidence.score])}</h2>
-            <ul className="rc-evidence">
-              {debtor.evidence.items.map((item) => (
-                <li key={item.key} className={item.present ? 'is-done' : ''}>
-                  <span className="rc-setup-mark">{item.present && <Check size={14} />}</span>
-                  <div>
-                    <strong>
-                      {t(item.label)}
-                      {!item.required && <em> · {t('желательно')}</em>}
-                    </strong>
-                    {!item.present && <small>{t(item.hint)}</small>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {beforeCourtAct && (
+            <section className="rc-card">
+              <h2>{t('Готовность к суду: {0}%', [debtor.evidence.score])}</h2>
+              <ul className="rc-evidence">
+                {debtor.evidence.items.map((item) => (
+                  <li key={item.key} className={item.present ? 'is-done' : ''}>
+                    <span className="rc-setup-mark">{item.present && <Check size={14} />}</span>
+                    <div>
+                      <strong>
+                        {t(item.label)}
+                        {!item.required && <em> · {t('желательно')}</em>}
+                      </strong>
+                      {!item.present && <small>{t(item.hint)}</small>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="rc-card">
             <h2>{t('Оценка дела')}</h2>
             <dl className="rc-facts">
@@ -657,11 +661,13 @@ export function DebtorCard({
                 <dt>{t('Должник')}</dt>
                 <dd>{t(debtor.solvency.label)}</dd>
               </div>
-              <div>
-                <dt>{t('Рекомендуемый маршрут')}</dt>
-                <dd>{routeNames[debtor.recommendation.route]}</dd>
-              </div>
-              {debtor.economics && (
+              {beforeCourtAct && (
+                <div>
+                  <dt>{t('Рекомендуемый маршрут')}</dt>
+                  <dd>{routeNames[debtor.recommendation.route]}</dd>
+                </div>
+              )}
+              {beforeCourtAct && debtor.economics && (
                 <>
                   <div>
                     <dt>{t('Госпошлина')}</dt>
@@ -690,7 +696,7 @@ export function DebtorCard({
                 </div>
               ))}
             </dl>
-            <p className="rc-muted">{t(debtor.recommendation.reason)}</p>
+            {beforeCourtAct && <p className="rc-muted">{t(debtor.recommendation.reason)}</p>}
             {debtor.inn && (
               <button
                 className="button button-outline"

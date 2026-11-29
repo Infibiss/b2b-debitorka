@@ -283,7 +283,8 @@ def solvency_report(check):
 
 def deadlines(state, oldest_due_on, today):
     items = []
-    if oldest_due_on:
+    # After a court act the writ term replaces limitation.
+    if oldest_due_on and stage_of(state['status']) in (PRETRIAL, COURT) and not state.get('has_court_act'):
         limit = add_years(date.fromisoformat(oldest_due_on), LIMITATION_YEARS)
         items.append(dict(key='limitation', label='Срок исковой давности', on=str(limit), days_left=(limit - today).days))
     if state.get('claim_sent_on') and state['status'] == 'claim_sent':

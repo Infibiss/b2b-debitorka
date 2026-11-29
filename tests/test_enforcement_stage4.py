@@ -132,6 +132,7 @@ def test_writ_in_hand_starts_enforcement_without_claim_or_duty(client):
     # The writ term runs from the entry into force, not from the writ date.
     writ = next(row for row in card['deadlines'] if row['key'] == 'writ')
     assert writ['on'] == str(rules.add_years(in_force, 3))
+    assert not any(row['key'] == 'limitation' for row in card['deadlines'])  # the writ term replaces limitation
     assert values(client, key)['enforcement_amount'] == recovery.money(item['balance'] + 300_000)
 
 
