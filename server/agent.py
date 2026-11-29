@@ -8,6 +8,7 @@ from langgraph.types import Command
 from langsmith import tracing_context
 
 from .agent_graph import extract_yandex, persistent_graph
+from . import ai_provider
 from .agent_models import IngestInput, ReviewInput, RevisionInput, validate_extraction
 from .agent_observability import AgentObservability
 from .agent_policy import provider_allowed, provider_configured
@@ -76,7 +77,8 @@ class AgentRuntime:
         if proposal["provider_json"]:
             return {}
         if provider_allowed(proposal["tenant_id"], production=self.ctx.config.production):
-            result = extract_yandex(proposal["source_text"], proposal["received_at"], proposal["id"], observer=self.observer)
+            extract = extract_yandex if ai_provider.provider() == "yandex" else ai_provider.extract_message
+            result = extract(proposal["source_text"], proposal["received_at"], proposal["id"], observer=self.observer)
         else:
             result = {"payload": None, "error": "provider_tenant_denied", "usage": {}, "latency_ms": 0}
         provider = {key: value for key, value in result.items() if key != "payload"}

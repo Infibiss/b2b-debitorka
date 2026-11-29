@@ -25,7 +25,7 @@ class Observation:
 class AgentObservability:
     def __init__(self, client=None):
         self.client = client
-        if client is None and os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
+        if client is None and os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY") and os.getenv("MANDATO_OFFLINE", "false").lower() != "true":
             try:
                 from langfuse import Langfuse
                 self.client = Langfuse(public_key=os.environ["LANGFUSE_PUBLIC_KEY"],

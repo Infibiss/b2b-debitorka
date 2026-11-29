@@ -30,7 +30,8 @@ MODEL_URI = re.compile(r"gpt://[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+
 
 
 def configured():
-    return bool(os.getenv("YANDEX_API_KEY") and MODEL_URI.fullmatch(os.getenv("YANDEX_MODEL", "")))
+    from .ai_provider import offline
+    return not offline() and bool(os.getenv("YANDEX_API_KEY") and MODEL_URI.fullmatch(os.getenv("YANDEX_MODEL", "")))
 
 
 def configuration_status():
@@ -126,7 +127,7 @@ def _generate_result(tone):
     }
     try:
         response = httpx.post(ENDPOINT, json=payload,
-                              headers={"Authorization": "Api-Key " + os.environ["YANDEX_API_KEY"]},
+                              headers={"Authorization": "Api-Key " + os.environ["YANDEX_API_KEY"], "x-data-logging-enabled": "false"},
                               timeout=7.0, follow_redirects=False, trust_env=False)
         response.raise_for_status()
         if len(response.content) > 32000:

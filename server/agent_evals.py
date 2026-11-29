@@ -9,7 +9,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .agent_graph import extract_yandex
+from .ai_provider import extract_message
 from .agent_models import validate_extraction
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "agent-candidates-v1.json"
@@ -17,7 +17,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "agent-c
 
 def evaluate(*, mode="replay", extractor=None, fixtures=FIXTURES):
     dataset = json.loads(Path(fixtures).read_text(encoding='utf-8'))
-    extractor = extractor or extract_yandex
+    extractor = extractor or extract_message
     correct, true_ready, false_ready, missed_ready, failures, intent_correct = 0, 0, 0, 0, 0, 0
     outcomes = []
     for case in dataset["cases"]:

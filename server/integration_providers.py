@@ -173,6 +173,9 @@ def request_json(url,headers,body=None,*,allow_private=False,operator_destinatio
         if not addresses:raise ProviderUnavailable()
         ips=[entry[4][0] for entry in addresses]
         if not allow_private and any(not ipaddress.ip_address(ip).is_global for ip in ips):raise ProviderUnavailable()
+        from .ai_provider import offline
+        # Closed perimeter: only internal destinations (the bank's 1C and the like).
+        if offline() and any(ipaddress.ip_address(ip).is_global for ip in ips):raise ProviderUnavailable()
         family,socket_type,protocol,_,pinned_address=addresses[0]
         if parsed.scheme=='https':connection=http.client.HTTPSConnection(host,port,timeout=TIMEOUT,context=ssl.create_default_context())
         else:connection=http.client.HTTPConnection(host,port,timeout=TIMEOUT)

@@ -347,6 +347,8 @@ def document_snapshot(connection, row, kind):
 
 def _fetch_official_rates(through):
     if through>business_today():raise ValueError("Будущие ставки нельзя подтвердить заранее")
+    from .ai_provider import offline
+    if offline():raise ValueError("В закрытом контуре ставки ЦБ обновляются с выпуском версии; задайте проверенные периоды с основанием")
     source="https://www.cbr.ru/hd_base/KeyRate/?UniDbQuery.Posted=True&UniDbQuery.From=01.08.2016&UniDbQuery.To="+through.strftime("%d.%m.%Y")
     try:
         response=httpx.get(source,timeout=8,follow_redirects=False)

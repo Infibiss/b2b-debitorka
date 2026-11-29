@@ -344,7 +344,7 @@ def create_app():
     async def journal(request: Request, call_next):
         response = await call_next(request)
         actor = request.scope.get("state", {}).get("audit_user")
-        if actor and request.method in audit.WRITE_METHODS:
+        if actor and (request.method in audit.WRITE_METHODS or audit.is_export(request.method, request.url.path)):
             ip = (request.client.host if request.client else "")
             await run_in_threadpool(audit.record_request, config, actor, request.method, request.url.path, response.status_code, ip)
         return response
@@ -354,6 +354,17 @@ def create_app():
         # Never reflect passwords, CSV contents or draft bodies in validation errors.
         details = [{"loc": item["loc"], "msg": item["msg"], "type": item["type"]} for item in error.errors()]
         return JSONResponse({"detail": details}, status_code=422)
+
+    @application.get("/api/release")
+    def release():
+        """Release passport: what exactly runs here. No secrets, no client data."""
+        from .agent_graph import PROMPT_VERSION
+        from .ai_provider import status as ai_status
+        from .database import SCHEMA_VERSION
+        tariff = json.loads((Path(__file__).with_name("fee_tariff.json")).read_text(encoding="utf-8"))
+        return {"product": "Mandato", "release": os.getenv("MANDATO_RELEASE", "local"), "schema_version": SCHEMA_VERSION,
+                "tariff_version": tariff.get("version"), "prompt_version": PROMPT_VERSION, "ai": ai_status(),
+                "storage": "postgresql" if config.database_url else "sqlite", "timezone": os.getenv("APP_TIMEZONE", "Europe/Moscow")}
 
     @application.get("/api/health")
     def health():

@@ -68,7 +68,8 @@ def _allowed(tenant):
 
 def _configured(tenant,kind):
     flag='YANDEX_OCR_ENABLED' if kind=='ocr' else 'YANDEX_VOICE_ENABLED'
-    return _allowed(tenant) and bool(os.getenv('YANDEX_API_KEY')) and os.getenv(flag, '').lower()=='true'
+    from .ai_provider import offline
+    return not offline() and _allowed(tenant) and bool(os.getenv('YANDEX_API_KEY')) and os.getenv(flag, '').lower()=='true'
 
 
 def _check(tenant,kind):

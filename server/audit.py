@@ -64,7 +64,27 @@ def initialize_schema(connection):
             connection.execute(statement)
 
 
+# Downloads and exports of client data are journaled like changes (who took what, when).
+EXPORTS = (
+    (r'/api/export', 'Выгрузка реестра'),
+    (r'/api/recovery/debtors/[^/]+/package', 'Скачан пакет для суда'),
+    (r'/api/recovery/documents/[^/]+/download', 'Скачан документ'),
+    (r'/api/legal/documents/[^/]+/download', 'Скачан документ'),
+    (r'/api/portfolio/evidence/[^/]+/download', 'Скачан документ по долгу'),
+    (r'/api/organizations/documents/[^/]+/download', 'Скачан документ организации'),
+    (r'/api/portfolio/audit\.csv|/api/portfolio/.*export.*', 'Выгрузка журнала'),
+    (r'/api/recovery/report.csv', 'Выгрузка отчёта'),
+    (r'/api/audit', 'Просмотр журнала'),
+)
+
+
+def is_export(method, path):
+    return method == 'GET' and any(re.fullmatch(pattern, path) for pattern, _ in EXPORTS)
+
+
 def describe(method, path):
+    if method == 'GET':
+        return next((label for pattern, label in EXPORTS if re.fullmatch(pattern, path)), 'Просмотр')
     for verb, pattern, label in ACTIONS:
         if verb == method and re.fullmatch(pattern, path):
             return label
@@ -82,7 +102,7 @@ def actor_text(user):
 
 
 def record_request(config, user, method, path, status, ip):
-    if method not in WRITE_METHODS or SKIP.search(path):
+    if (method not in WRITE_METHODS and not is_export(method, path)) or SKIP.search(path):
         return
     with database(config, write=True) as connection:
         write(connection, user['tenant_id'], user['id'], actor_text(user), describe(method, path), path, status < 400, ip)

@@ -1,0 +1,40 @@
+# Closed-perimeter profile: the application and a local model inside the bank network.
+# Usage (on top of the production file):
+#   docker compose -f compose.production.yml -f compose.onprem.yml up -d
+#   docker compose -f compose.production.yml -f compose.onprem.yml exec llm ollama pull qwen2.5:7b-instruct
+# Images and model weights are mirrored to the bank's internal registry before installation.
+services:
+  app:
+    environment:
+      MANDATO_OFFLINE: 'true'
+      MANDATO_AI_PROVIDER: local
+      LOCAL_LLM_URL: http://llm:11434/v1/chat/completions
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct}
+      LOCAL_LLM_TIMEOUT: '60'
+      WORKFLOW_WORKER_ENABLED: 'false'
+    depends_on: [llm]
+  worker:
+    image: agentpay:${AGENTPAY_RELEASE:-local}
+    restart: unless-stopped
+    env_file: ['${AGENTPAY_ENV_FILE:-/etc/agentpay/production.env}']
+    environment:
+      APP_ENV: production
+      APP_URL: ${APP_URL:?Set the HTTPS URL}
+      APP_TIMEZONE: Europe/Moscow
+      DATABASE_URL: postgresql://agentpay:${APP_DB_PASSWORD:?Generate production.env}@app-db:5432/agentpay
+      MANDATO_OFFLINE: 'true'
+      MANDATO_AI_PROVIDER: local
+      LOCAL_LLM_URL: http://llm:11434/v1/chat/completions
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct}
+    command: ["python", "-m", "scripts.workflow_worker"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      app-db: {condition: service_healthy}
+  llm:
+    image: ollama/ollama:0.5.7
+    restart: unless-stopped
+    volumes: ['llm-models:/root/.ollama']
+volumes:
+  llm-models: {}
