@@ -1,6 +1,6 @@
 # Эксплуатация Mandato
 
-Актуальный контур: Yandex VM, постоянный PostgreSQL, HTTPS по статическому IP. SSH только с IP оператора; CI автоматический, deploy вручную. Langfuse на VM не запускается. [Приёмка и границы](report-mvp-acceptance.md), [точный рецепт](../infra/yandex/README.md), [бюджет](research/yandex-vm-budget.md).
+Актуальный контур: Yandex VM, постоянный PostgreSQL, HTTPS по статическому IP. SSH только с IP оператора; после зелёного CI сервер сам забирает коммит из `main` (pull CD). Langfuse на VM не запускается. [Точный рецепт](../infra/yandex/README.md), [бюджет](research/yandex-vm-budget.md).
 
 ## Запуск и конфигурация
 

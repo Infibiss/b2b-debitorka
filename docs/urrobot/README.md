@@ -1,6 +1,6 @@
 # ЮРРОБОТ ↔ Mandato: поэтапная сверка
 
-Источник: «Инструкция ЮРРОБОТ v2.10.46.1» из [базы знаний](https://urrobot.tech/knowledge-base/), 1823 страницы. Сам PDF лежит локально в `lawyers/` и в Git не хранится. Прошлая сверка шла по версии 2.10.43 (1743 страницы): [urrobot-workflows.md](../urrobot-workflows.md), [competitor-gap.md](../competitor-gap.md).
+Источник: «Инструкция ЮРРОБОТ v2.10.46.1» из [базы знаний](https://urrobot.tech/knowledge-base/), 1823 страницы. Сам PDF лежит локально в `lawyers/02_конкуренты/` и в Git не хранится. Прошлая сверка шла по версии 2.10.43 (1743 страницы): [urrobot-workflows.md](../urrobot-workflows.md), [competitor-gap.md](../competitor-gap.md).
 
 ЮРРОБОТ в основном сделан для ЖКХ и долгов граждан. Mandato работает с долгами компаний и ИП перед малым и средним бизнесом, поэтому ЖКХ-специфику мы не переносим.
 
