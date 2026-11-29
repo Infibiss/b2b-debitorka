@@ -98,8 +98,8 @@ Line = Annotated[str, Field(max_length=300)]
 
 
 def initialize_schema(connection):
-    from . import recovery_dashboards, recovery_recognition
-    for statement in (SCHEMA + ';' + recovery_dashboards.SCHEMA + ';' + recovery_recognition.SCHEMA).split(';'):
+    from . import recovery_dashboards, recovery_recognition, recovery_writ
+    for statement in (SCHEMA + ';' + recovery_dashboards.SCHEMA + ';' + recovery_recognition.SCHEMA + ';' + recovery_writ.SCHEMA).split(';'):
         if statement.strip():
             connection.execute(statement)
 
@@ -115,6 +115,9 @@ class ActionInput(Input):
     sent_on: date | None = None
     filed_on: date | None = None
     act_on: date | None = None
+    writ_on: date | None = None
+    award_amount: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000_000)] | None = None
+    court_name: Line = ''
 
 
 class BulkInput(Input):
@@ -138,6 +141,15 @@ class DebtorPatch(Input):
     contact_person: Line = ''
     phone: Annotated[str, Field(max_length=32)] = ''
     cedent: Line = ''
+    # Recipients of enforcement papers.
+    bank_bik: Annotated[str, Field(max_length=9, pattern=r'^(\d{9})?$')] = ''
+    bank_address: Line = ''
+    bank_account: Annotated[str, Field(max_length=20, pattern=r'^(\d{20})?$')] = ''
+    fssp_office: Line = ''
+    fssp_address: Line = ''
+    bailiff: Line = ''
+    ip_number: Line = ''
+    fns_office: Line = ''
 
 
 class Organization(Input):
@@ -415,9 +427,11 @@ def summarize(debtor_id, invoices, context, *, state=None):
                 archived=debtor_id in context.get('archived', ()), phone=details.get('phone') or '', contact_person=details.get('contact_person') or '', contract=details.get('contract') or '',
                 case_number=state.get('case_number') or '', writ_number=state.get('writ_number') or '', court_name=details.get('court_name') or '', duty_amount=state.get('duty_amount'),
                 stage_changed_at=state.get('stage_changed_at'), evidence_score=evidence['score'], steps=rules.steps(status),
+                award=rules.award_summary(details, balance),
                 next_step=rules.next_step(status, evidence=evidence, route=state.get('route'), copy_sent=bool(details.get('copy_sent_on')),
                                           paid_in_court=status == 'paid' and bool(state.get('filed_on')) and not state.get('has_court_act'),
-                                          award_left=money(rules.award_remaining(details, balance)) if balance <= 0 and status != 'paid' and rules.award_remaining(details, balance) else None), updated_at=state['updated_at'],
+                                          award_left=money(rules.award_remaining(details, balance)) if balance <= 0 and status != 'paid' and rules.award_remaining(details, balance) else None,
+                                          reminder=rules.follow_up(state | dict(status=status), context['today'])), updated_at=state['updated_at'],
                 _state=state, _evidence=evidence, _invoices=invoices)
 
 
@@ -476,6 +490,24 @@ def calculation_text(invoices, today):
     return '\n'.join(lines)
 
 
+def recipient_values(details):
+    """Where enforcement papers go. Without a named office the text says so plainly."""
+    office, address = details.get('fssp_office') or '', details.get('fssp_address') or ''
+    fssp = ('В ' + office if office else 'В отделение судебных приставов по адресу Должника') + ('\nАдрес: ' + address if address else '')
+    bank_name = details.get('bank_name') or ''
+    bank = '\n'.join(filter(None, (bank_name, 'БИК ' + details['bank_bik'] if details.get('bank_bik') else '',
+                                   'Адрес: ' + details['bank_address'] if details.get('bank_address') else ''))) if bank_name else ''
+    ip_number, ip_on, bailiff = details.get('ip_number') or '', details.get('ip_on') or '', details.get('bailiff') or ''
+    ip = ''
+    if ip_number:
+        ip = f'Исполнительное производство № {ip_number}' + (f' от {day(ip_on)}' if ip_on else '') + (f', судебный пристав-исполнитель {bailiff}' if bailiff else '')
+        ip = ip if ip.endswith('.') else ip + '.'
+    account = details.get('bank_account') or ''
+    return {'fssp.recipient': fssp, 'fssp.office': office, 'fssp.address': address, 'ip_number': ip_number, 'ip_on': day(ip_on), 'bailiff': bailiff,
+            'ip_reference': ip, 'bank.recipient': bank, 'bank.bik': details.get('bank_bik'), 'bank.address': details.get('bank_address'), 'bank.account': account,
+            'fns.recipient': 'В ' + details['fns_office'] if details.get('fns_office') else 'В Федеральную налоговую службу'}
+
+
 def document_values(view, organization, *, duty=None):
     state, today = view['_state'], business_today()
     details = json.loads(state.get('details_json') or '{}')
@@ -502,6 +534,9 @@ def document_values(view, organization, *, duty=None):
         'award_total': money(details.get('award_total') or 0),
         'enforcement_amount': money(rules.award_remaining(details, view['balance']) if details.get('award_total') else view['balance']), 'decision_on': day(details.get('decision_on') or state.get('act_on')),
         'cedent': details.get('cedent'), 'copy_reference': details.get('copy_reference'),
+        **recipient_values(details),
+        'in_force_on': day(details.get('in_force_on')),
+        'award_recovered': money((rules.award_summary(details, view['balance']) or {}).get('recovered') or 0),
         'pay_by': day(today + timedelta(days=int(state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS))),
     }, claim_total
 
@@ -659,6 +694,8 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
         if state.get('duty_amount') and state.get('duty_reference'):
             details |= dict(order_duty_paid=state['duty_amount'], order_duty_reference=state['duty_reference'])
         details.pop('copy_sent_on', None)
+        for key in ('award_total', 'award_balance', 'award_paid_extra'):
+            details.pop(key, None)  # A cancelled order awards nothing.
         values = dict(order_cancelled=1, route=rules.LAWSUIT, has_court_act=0, act_on=str(data.act_on), claim_amount=None, duty_amount=None,
                       details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'decision_won':
@@ -666,13 +703,37 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
         details |= dict(decision_on=str(data.act_on)) | award(state, view['balance'])
         values = dict(act_on=str(data.act_on), details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'in_force':
-        values = dict(act_on=str(data.act_on), has_court_act=1)
+        details |= dict(in_force_on=str(data.act_on))
+        values = dict(act_on=str(data.act_on), has_court_act=1, details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'to_enforcement' and status == 'order_issued':
         target, values = 'writ_received', dict(writ_number=state['case_number'], writ_on=state['act_on'])
     elif action == 'writ_received':
         values, detail = dict(writ_number=data.reference, writ_on=str(data.act_on)), data.reference
+    elif action == 'writ_in_hand':
+        # The court part happened outside Mandato: no claim, no duty, the writ states the award.
+        if data.writ_on > business_today() or data.act_on > business_today():
+            f.fail(422, 'Даты листа и вступления в силу не могут быть в будущем')
+        for key in ('award_paid_extra', 'writ_returned_on', 'presented_on', 'last_writ_payment_on'):
+            details.pop(key, None)
+        details |= dict(award_total=data.award_amount, award_balance=view['balance'], in_force_on=str(data.act_on), writ_in_hand=True)
+        if data.court_name:
+            details['court_name'] = data.court_name
+        values = dict(case_number=data.case_number, act_on=str(data.act_on), writ_number=data.reference, writ_on=str(data.writ_on), has_court_act=1,
+                      details_json=json.dumps(details, ensure_ascii=False))
+        detail = f'{data.reference}, присуждено {money(data.award_amount)} ₽'
+        set_reminders(connection, tenant, view, active=False)
     elif action in ('send_bank', 'send_fssp'):
-        values, detail = dict(enforcement_reference=data.reference), data.reference
+        details |= dict(presented_on=str(business_today()), presented_to='bank' if action == 'send_bank' else 'fssp')
+        values, detail = dict(enforcement_reference=data.reference, details_json=json.dumps(details, ensure_ascii=False)), data.reference
+    elif action in ('recall_bank', 'bank_returned', 'ip_ended'):
+        # The original is back with the creditor: the writ term starts anew (229-FZ art. 22).
+        details |= dict(writ_returned_on=str(data.act_on))
+        if data.note:
+            details['writ_return_reason'] = data.note
+        values, detail = dict(details_json=json.dumps(details, ensure_ascii=False)), data.note or day(data.act_on)
+    elif action == 'ip_opened':
+        details |= dict(ip_number=data.reference, ip_on=str(data.act_on))
+        values, detail = dict(details_json=json.dumps(details, ensure_ascii=False)), data.reference
     elif action == 'bankruptcy_intent':
         values = dict(act_on=str(data.act_on))
 
@@ -850,8 +911,9 @@ def bulk_one(connection, data, debtor_id, user):
 
 def create_router(ctx):
     router = APIRouter(prefix='/api/recovery', tags=['recovery'])
-    from . import recovery_ops
+    from . import recovery_ops, recovery_writ
     recovery_ops.add_routes(router, ctx)
+    recovery_writ.add_routes(router, ctx)
 
     def manager(user):
         if user['role'] != 'manager':
@@ -913,6 +975,8 @@ def create_router(ctx):
             financing = offers(c, tenant, view, solvency, context['today'])
             custom = {row['id']: dict(row) for row in c.execute('SELECT id,title,stage FROM recovery_custom_templates WHERE tenant_id=?', (tenant,))}
             register = scoped_records(c, tenant, debtor_id, 'recovery_register', case_id=case_id)
+            from .recovery_writ import rows as writ_rows
+            writ_payments = writ_rows(c, tenant, debtor_id, case_id)
         route = view['route'] or rules.recommend_route(view['balance'], disputed=view['status'] == 'dispute', order_cancelled=bool(state.get('order_cancelled')))['route']
         recommendation = rules.recommend_route(view['balance'], disputed=view['status'] == 'dispute', order_cancelled=bool(state.get('order_cancelled')))
         fields = {key: state.get(key) for key in ('claim_sent_on', 'claim_reference', 'duty_amount', 'duty_reference', 'filed_on', 'court_reference', 'case_number', 'act_on', 'writ_number', 'writ_on', 'enforcement_reference', 'promise_amount', 'note')}
@@ -920,7 +984,7 @@ def create_router(ctx):
                                    economics=rules.economics(view['balance'], route, TARIFF, plan_id) if view['balance'] else None, recommendation=recommendation,
                                    details=json.loads(state.get('details_json') or '{}'), actions=[] if view.get('read_only') or view.get('legacy_review_required') else rules.available_actions(view['status'], route=view['route']), log=logs,
                                    documents=[row | dict(title=document_title(row['kind'], custom)) for row in documents], custom_templates=[dict(kind='custom:' + key, title=value['title'], stage=value['stage']) for key, value in custom.items()],
-                                   register=register, financing=financing, mail_connected=mail_ready(tenant), **fields)
+                                   register=register, writ_payments=writ_payments, financing=financing, mail_connected=mail_ready(tenant), **fields)
 
     @router.get('/debtors/{debtor_id}/package')
     def court_package(debtor_id: str, case_id: str | None = None, user=Depends(ctx.get_user)):
@@ -971,7 +1035,8 @@ def create_router(ctx):
         with ctx.database(ctx.config, write=True) as c:
             view, _ = load_view(c, tenant, debtor_id, case_id, mutate=True)
             state, case_id = view['_state'], view['case_id']
-            details = {key: value for key, value in data.model_dump(exclude={'custom_status', 'assignee_id'}).items()}
+            # Only the editable fields change: the award, dates and court facts stay.
+            details = json.loads(state.get('details_json') or '{}') | data.model_dump(exclude={'custom_status', 'assignee_id'})
             upsert_state(c, tenant, debtor_id, state['status'], dict(custom_status=single_line(data.custom_status), assignee_id=data.assignee_id, details_json=json.dumps(details, ensure_ascii=False)), case_id=case_id)
         return dict(ok=True)
 
