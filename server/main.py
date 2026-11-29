@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import audit
+from .validation_messages import russian
 from .account_help import email_confirmed, queue_confirmation, recovery_configured
 from starlette.concurrency import run_in_threadpool
 from .register_import import REGISTER_BODY_BYTES, REGISTER_PATHS, RegisterInput, parse_register, save_profile
@@ -352,7 +353,7 @@ def create_app():
     @application.exception_handler(RequestValidationError)
     async def validation_error(request, error):
         # Never reflect passwords, CSV contents or draft bodies in validation errors.
-        details = [{"loc": item["loc"], "msg": item["msg"], "type": item["type"]} for item in error.errors()]
+        details = [{"loc": item["loc"], "msg": russian(item), "type": item["type"]} for item in error.errors()]
         return JSONResponse({"detail": details}, status_code=422)
 
     @application.get("/api/release")

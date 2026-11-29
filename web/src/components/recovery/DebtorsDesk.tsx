@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Search, SlidersHorizontal, Upload } from 'lucide-react';
-import { api, money, post } from '../../api';
+import { api, downloadPost, money, post } from '../../api';
 import { t } from '../../i18n';
 import { stageNames } from './RecoveryHome';
 import type { Debtor, Meta, Notify, Stage } from './types';
@@ -162,10 +162,13 @@ export function DebtorsDesk({
   async function bulk(action: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
     try {
-      const result = await post<{ done: number; items: { ok: boolean; error?: string }[] }>(
-        '/recovery/debtors/bulk',
-        { ids: selected, action, ...extra }
-      );
+      const result = await post<{
+        done: number;
+        items: { ok: boolean; error?: string; document_id?: string }[];
+      }>('/recovery/debtors/bulk', { ids: selected, action, ...extra });
+      const made = result.items.flatMap((row) => (row.document_id ? [row.document_id] : []));
+      if (made.length)
+        await downloadPost('/recovery/documents/zip', { ids: made }, 'Документы Mandato.zip');
       const failed = result.items.find((row) => !row.ok);
       notify(
         failed
@@ -208,10 +211,22 @@ export function DebtorsDesk({
               {t('Реестр пошлин')}
             </a>
           )}
-          <a className="button button-outline" href="/api/recovery/report.csv">
+          <button
+            className="button button-outline"
+            onClick={() =>
+              downloadPost(
+                '/recovery/report.csv',
+                {
+                  ids: selected.length ? selected : visible.map((item) => item.id),
+                  stage: view === 'archive' ? null : view,
+                },
+                'mandato-debtors.csv'
+              ).catch((error) => notify((error as Error).message, true))
+            }
+          >
             <Download size={15} />
-            {t('Выгрузить')}
-          </a>
+            {selected.length ? t('Выгрузить выбранных') : t('Выгрузить')}
+          </button>
           <button className="button button-outline" onClick={onCreate}>
             {t('Добавить счёт')}
           </button>

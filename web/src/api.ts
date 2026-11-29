@@ -128,6 +128,22 @@ export const patch = <T>(path: string, body: unknown) =>
 export const put = <T>(path: string, body: unknown) =>
   api<T>(path, { method: 'PUT', body: JSON.stringify(body) });
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+/** POST a request and save the answer as a file (exports that depend on what the screen shows). */
+export async function downloadPost(path: string, body: unknown, filename: string) {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  });
+  if (!response.ok)
+    throw new ApiError(t('Не удалось выгрузить файл. Попробуйте ещё раз.'), response.status);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await response.blob());
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 export const money = (amount: number, compact = false) =>
   new Intl.NumberFormat(locale, {
     style: 'currency',

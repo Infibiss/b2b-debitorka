@@ -120,6 +120,18 @@ class ActionInput(Input):
     court_name: Line = ''
 
 
+STAGE_LABELS = {rules.PRETRIAL: 'Досудебный', rules.COURT: 'Суд', rules.ENFORCEMENT: 'Исполнение', rules.CLOSED: 'Закрыт'}
+
+
+class DocumentsZipInput(Input):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class ExportInput(Input):
+    ids: list[str] = Field(max_length=5000)
+    stage: Literal['pretrial', 'court', 'enforcement', 'closed'] | None = None
+
+
 class BulkInput(Input):
     ids: list[str] = Field(min_length=1, max_length=500)
     action: Literal['start', 'prepare_claim', 'to_court', 'hold', 'unhold', 'assign', 'custom_status', 'archive', 'unarchive', 'document']
@@ -902,7 +914,9 @@ def bulk_one(connection, data, debtor_id, user):
         connection.execute('DELETE FROM recovery_archive WHERE tenant_id=? AND counterparty_id=?', (tenant, debtor_id))
     elif data.action == 'document':
         view, context = load_view(connection, tenant, debtor_id, mutate=True)
-        generate_document(connection, tenant, view, data.kind, user['id'], context['organization'])
+        document_id = generate_document(connection, tenant, view, data.kind, user['id'], context['organization'])
+        log(connection, tenant, debtor_id, 'bulk_document', '', '', data.kind, user['id'], user['name'])
+        return document_id
     else:
         apply_action(connection, tenant, debtor_id, ActionInput(action=data.action), user['id'], user['name'], user['role'])
         return
@@ -1054,8 +1068,8 @@ def create_router(ctx):
         for debtor_id in data.ids:
             try:
                 with ctx.database(ctx.config, write=True) as c:
-                    bulk_one(c, data, debtor_id, user)
-                results.append(dict(id=debtor_id, ok=True))
+                    document_id = bulk_one(c, data, debtor_id, user)
+                results.append(dict(id=debtor_id, ok=True) | (dict(document_id=document_id) if document_id else {}))
             except HTTPException as error:
                 results.append(dict(id=debtor_id, ok=False, error=error.detail))
         return dict(items=results, done=sum(item['ok'] for item in results))
@@ -1067,6 +1081,34 @@ def create_router(ctx):
         with ctx.database(ctx.config, write=True) as c:
             view, context = load_view(c, tenant, debtor_id, case_id, mutate=True)
             return dict(id=generate_document(c, tenant, view, data.kind, user['id'], context['organization']))
+
+    @router.post('/documents/zip')
+    def documents_zip(data: DocumentsZipInput, user=Depends(ctx.get_user)):
+        """Documents made in one bulk run, in one archive: «Должник — документ.docx»."""
+        import zipfile
+        tenant = user['tenant_id']
+        with ctx.database(ctx.config) as c:
+            custom = {row['id']: dict(row) for row in c.execute('SELECT id,title,stage FROM recovery_custom_templates WHERE tenant_id=?', (tenant,))}
+            rows = []
+            for document_id in dict.fromkeys(data.ids):
+                row = c.execute('''SELECT d.kind,d.version,d.content_base64,p.name FROM recovery_documents d
+                    JOIN finance_counterparties p ON p.id=d.counterparty_id AND p.tenant_id=d.tenant_id WHERE d.id=? AND d.tenant_id=?''', (document_id, tenant)).fetchone()
+                if row:
+                    rows.append(row)
+        if not rows:
+            ctx.problem(404, 'Документы не найдены')
+        buffer = io.BytesIO()
+        used = set()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for row in rows:
+                name = f"{safe_name(row['name'], 60)} — {safe_name(document_title(row['kind'], custom), 60)}"
+                unique, n = name, 2
+                while unique in used:
+                    unique, n = f'{name} ({n})', n + 1
+                used.add(unique)
+                archive.writestr(unique + '.docx', base64.b64decode(row['content_base64']))
+        return Response(buffer.getvalue(), media_type='application/zip',
+                        headers={'Content-Disposition': "attachment; filename*=UTF-8''" + quote('Документы Mandato.zip'), 'Cache-Control': 'private, no-store'})
 
     @router.get('/documents/{document_id}/download')
     def download(document_id: str, user=Depends(ctx.get_user)):
@@ -1160,15 +1202,32 @@ def create_router(ctx):
         return dict(stages=report_rows(debtors), recovered_amount=recovered, duties_paid_amount=duties,
                     by_status=[dict(status=status, label=rules.STATUSES[status][1], count=sum(item['status'] == status for item in debtors), amount=sum(item['balance'] for item in debtors if item['status'] == status)) for status in rules.STATUSES if any(item['status'] == status for item in debtors)])
 
+    def debtors_csv(c, tenant, ids=None, stage=None):
+        from .organizations import team as team_rows
+        names = {row['id']: row['name'] for row in team_rows(c, tenant)}
+        debtors = all_cases(c, tenant)
+        if ids is not None:
+            order = {debtor_id: index for index, debtor_id in enumerate(ids)}
+            debtors = sorted((item for item in debtors if item['id'] in order), key=lambda item: order[item['id']])
+        if stage:
+            debtors = [item for item in debtors if item['stage'] == stage]
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=';')
+        writer.writerow(['Должник', 'ИНН', 'Этап', 'Статус', 'Мой статус', 'Ответственный', 'Остаток, ₽', 'Просрочка, дней', 'Документы, %'])
+        for item in debtors:
+            writer.writerow([csv_safe(item['name']), csv_safe(item['inn']), STAGE_LABELS.get(item['stage'], item['stage']), item['status_label'],
+                             csv_safe(item['custom_status']), csv_safe(names.get(item['assignee_id'], '')), money(item['balance']), item['days_overdue'], item['evidence_score']])
+        return Response('﻿' + output.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename="mandato-debtors.csv"', 'Cache-Control': 'private, no-store'})
+
     @router.get('/report.csv')
     def report_csv(user=Depends(ctx.get_user)):
         with ctx.database(ctx.config) as c:
-            debtors = all_cases(c, user['tenant_id'])
-        output = io.StringIO()
-        writer = csv.writer(output, delimiter=';')
-        writer.writerow(['Должник', 'ИНН', 'Этап', 'Статус', 'Мой статус', 'Остаток, ₽', 'Просрочка, дней', 'Документы, %'])
-        for item in debtors:
-            writer.writerow([csv_safe(item['name']), csv_safe(item['inn']), item['stage'], item['status_label'], csv_safe(item['custom_status']), money(item['balance']), item['days_overdue'], item['evidence_score']])
-        return Response('﻿' + output.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename="mandato-debtors.csv"', 'Cache-Control': 'private, no-store'})
+            return debtors_csv(c, user['tenant_id'])
+
+    @router.post('/report.csv')
+    def report_csv_shown(data: ExportInput, user=Depends(ctx.get_user)):
+        """What the list shows: the tab, filters and search, or only the selected debtors."""
+        with ctx.database(ctx.config) as c:
+            return debtors_csv(c, user['tenant_id'], data.ids, data.stage)
 
     return router

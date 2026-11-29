@@ -38,6 +38,9 @@ def pdf(text='', size=20):
 def test_classify_court_documents():
     assert recognition.classify(COURT_ORDER) == 'court_order'
     assert recognition.classify(PAYMENT) == 'payment_order'
+    # A court act that mentions the duty's payment order is still a court act.
+    assert recognition.classify(COURT_ORDER + '\nГосударственная пошлина уплачена, платежное поручение № 417 от 10.03.2026.') == 'court_order'
+    assert recognition.classify('Поступ. в банк плат. 10.03.2026  Списано со сч. плат. 10.03.2026  0401060\n' + PAYMENT) == 'payment_order'
     assert recognition.classify('Определение об отмене судебного приказа') == 'order_cancel'
     assert recognition.classify('ОПРЕДЕЛЕНИЕ об оставлении искового заявления без движения') == 'without_motion'
     assert recognition.classify('Определение о принятии искового заявления к производству') == 'acceptance'

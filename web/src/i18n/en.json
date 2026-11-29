@@ -2303,5 +2303,7 @@
   "Внести": "Record",
   "отменено": "cancelled",
   "Почему отменяем": "Why cancel",
-  "Отменить поступление": "Cancel receipt"
+  "Отменить поступление": "Cancel receipt",
+  "Не удалось выгрузить файл. Попробуйте ещё раз.": "Could not download the file. Please try again.",
+  "Выгрузить выбранных": "Export selected"
 }

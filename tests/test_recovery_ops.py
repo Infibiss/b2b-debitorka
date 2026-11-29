@@ -38,6 +38,16 @@ def test_bulk_generates_documents(client):
     documents = detail(client, key)['documents']
     assert documents[0]['title'] == 'Соглашение о погашении задолженности'
     assert client.get(f"/api/recovery/documents/{documents[0]['id']}/download").status_code == 200
+    # The bulk answer names each new document; together they download as one archive.
+    made = response.json()['items'][0]['document_id']
+    assert made == documents[0]['id']
+    archive = client.post('/api/recovery/documents/zip', json=dict(ids=[made, made, 'unknown']))
+    assert archive.status_code == 200 and archive.headers['content-type'] == 'application/zip'
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(archive.content)).namelist()
+    assert len(names) == 1 and names[0].endswith('Соглашение о погашении задолженности.docx') and 'Север' in names[0]
+    assert client.post('/api/recovery/documents/zip', json=dict(ids=['unknown'])).status_code == 404
 
 
 def test_register_creates_and_removes_court_and_enforcement_records(client):

@@ -48,7 +48,10 @@ def compact(text):
 
 def classify(text):
     low = compact(text).lower()
-    if 'платежное поручение' in low or 'платёжное поручение' in low:
+    # A payment order says so in its own header. A court act that mentions one further down
+    # (duty paid by payment order No. …) is still a court act.
+    court_header = re.search(r'арбитражн\w*\s+суд|районн\w*\s+суд|городск\w*\s+суд|мирово\w*\s+суд|именем\s+российской', low[:500])
+    if re.search(r'плат[её]жное\s+поручение', low[:400]) and not court_header:
         return 'payment_order'
     if re.search(r'об?\s+отмене\s+судебного\s+приказа', low):
         return 'order_cancel'
