@@ -9,6 +9,19 @@ export type NextStep = {
   label: string | null;
   reason: string;
   urgency: 'today' | 'soon' | 'later';
+  document?: string;
+};
+export type Award = { total: number; recovered: number; left: number; extra_paid: number };
+export type WritPayment = {
+  id: string;
+  amount: number;
+  invoice_amount: number;
+  award_amount: number;
+  paid_on: string;
+  source: string;
+  source_label: string;
+  reference: string;
+  reversed_at: string | null;
 };
 export type Debtor = {
   id: string;
@@ -42,6 +55,7 @@ export type Debtor = {
   evidence_score: number;
   steps: Step[];
   next_step: NextStep | null;
+  award: Award | null;
 };
 export type EvidenceItem = {
   key: string;
@@ -116,6 +130,7 @@ export type DebtorDetail = Debtor & {
   documents: { id: string; kind: string; title: string; version: number; created_at: string }[];
   custom_templates: { kind: string; title: string; stage: Stage }[];
   register: RegisterEntry[];
+  writ_payments: WritPayment[];
   mail_connected: boolean;
   financing: { items: FinancingOffer[]; has_active_request: boolean; key_rate_percent: string };
   claim_sent_on: string | null;
