@@ -53,6 +53,8 @@ class Login(Input):
 class Register(Login):
     name: str = Field(min_length=1, max_length=100)
     company: str = Field(min_length=1, max_length=200)
+    # The web form requires it; API clients created before 29.11 may omit it.
+    inn: str = Field(default='', max_length=12)
     password: str = Field(min_length=10, max_length=256)
     terms_accepted: Literal[True] | None = None
     terms_version: Literal['2026-11-08'] | None = None
@@ -86,6 +88,13 @@ class Register(Login):
     @classmethod
     def header_safe(cls, value):
         return single_line(value) if isinstance(value, str) else value
+
+    @field_validator("inn")
+    @classmethod
+    def company_inn(cls, value):
+        if value and not re.fullmatch(r"\d{10}|\d{12}", value):
+            raise ValueError("ИНН должен содержать 10 цифр для организации или 12 для ИП")
+        return value
 
 
 class InvoiceInput(Input):

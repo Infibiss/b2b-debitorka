@@ -19,15 +19,17 @@ export function Auth({ onSession }: { onSession: (session: Session) => void }) {
       new URLSearchParams(location.search).get('mode') === 'login' ? 'login' : 'register'
     ),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [sentTo, setSentTo] = useState('');
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true);
     setError('');
     try {
-      onSession(
-        await post<Session>(`/auth/${mode}`, {
+      const result = await post<Session & { confirmation_required?: boolean; email?: string }>(
+        `/auth/${mode}`,
+        {
           ...data,
           ...(mode === 'register'
             ? {
@@ -37,8 +39,13 @@ export function Auth({ onSession }: { onSession: (session: Session) => void }) {
                 consent_version: legalVersion,
               }
             : {}),
-        })
+        }
       );
+      if (result.confirmation_required) {
+        setSentTo(result.email || '');
+        return;
+      }
+      onSession(result);
       navigate({ mode: null }, true);
     } catch (e) {
       setError((e as Error).message);
@@ -59,6 +66,33 @@ export function Auth({ onSession }: { onSession: (session: Session) => void }) {
       />
     );
   if (invitation) return <InvitationRegistration token={invitation} onSession={onSession} />;
+  if (sentTo)
+    return (
+      <div className="auth-page">
+        <AuthAside />
+        <main className="auth-main">
+          <div className="auth-box">
+            <h2>{t('Проверьте почту')}</h2>
+            <p>
+              {t(
+                'Мы отправили ссылку на {0}. Откройте её, чтобы подтвердить адрес и войти в кабинет. Письмо может попасть в «Спам».',
+                [sentTo]
+              )}
+            </p>
+            <p>{t('Не пришло за 5 минут? Попробуйте войти: мы отправим ссылку ещё раз.')}</p>
+            <button
+              className="button button-dark"
+              onClick={() => {
+                setSentTo('');
+                setMode('login');
+              }}
+            >
+              {t('Перейти ко входу')}
+            </button>
+          </div>
+        </main>
+      </div>
+    );
   return (
     <div className="auth-page">
       <AuthAside />
@@ -105,6 +139,18 @@ export function Auth({ onSession }: { onSession: (session: Session) => void }) {
                     autoComplete="organization"
                     placeholder={t('ООО «Ваша компания»')}
                     maxLength={160}
+                  />
+                </label>
+                <label className="field">
+                  {t('ИНН компании')}
+                  <input
+                    required
+                    name="inn"
+                    inputMode="numeric"
+                    pattern="[0-9]{10}|[0-9]{12}"
+                    title={t('10 цифр для организации или 12 для ИП')}
+                    placeholder={t('10 или 12 цифр')}
+                    maxLength={12}
                   />
                 </label>
                 <label className="field">

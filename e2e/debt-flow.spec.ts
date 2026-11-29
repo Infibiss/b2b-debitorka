@@ -11,6 +11,7 @@ async function register(page: Page) {
   await page.goto('/app');
   await expect(page).toHaveURL(/\/app/);
   await page.getByLabel('Компания', { exact: true }).fill('ООО Проверка');
+  await page.getByLabel('ИНН компании', { exact: true }).fill('7701234567');
   await page.getByLabel('Ваше имя', { exact: true }).fill('Анна');
   await page.getByLabel('Рабочая почта', { exact: true }).fill(email);
   await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);

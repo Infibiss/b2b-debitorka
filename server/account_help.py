@@ -1,5 +1,6 @@
 """Service mail recovery and operator-assisted tenant mail setup."""
 import hashlib
+import json
 import os
 import secrets
 import smtplib
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator
 
 from .models import Input, Login, valid_email
@@ -225,7 +227,16 @@ def create_router(ctx):
             if not row or not current or current['email'] != row['email']:
                 ctx.problem(400, 'Ссылка недействительна или истекла. Запросите новую в кабинете')
             mark_confirmed(c, row['user_id'], ctx.now())
-        return {'detail': 'Почта подтверждена'}
+            # The link proves the mailbox: open the workspace right away.
+            from .main import create_session
+            user = c.execute('SELECT u.*,t.company FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=?', (row['user_id'],)).fetchone()
+            response = create_session(c, dict(user), ctx.config)
+            body = json.loads(response.body) | {'detail': 'Почта подтверждена'}
+            confirmed = JSONResponse(body)
+            for header, value in response.raw_headers:
+                if header == b'set-cookie':
+                    confirmed.raw_headers.append((header, value))
+            return confirmed
 
     @router.post('/auth/confirm-email/send', status_code=202)
     def resend_confirmation(tasks: BackgroundTasks, user=Depends(ctx.get_user)):

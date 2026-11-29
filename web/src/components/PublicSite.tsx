@@ -473,6 +473,7 @@ function Access() {
     [login, setLogin] = useState(query.get('mode') === 'login'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [sentTo, setSentTo] = useState(''),
     [order, setOrder] = useState<Order | null>(null),
     [complete, setComplete] = useState(false),
     [cancel, setCancel] = useState(false);
@@ -508,23 +509,24 @@ function Access() {
     setError('');
     const d = Object.fromEntries(new FormData(e.currentTarget));
     try {
-      await load(
-        await post<Session>(
-          `/auth/${login ? 'login' : 'register'}`,
-          login
-            ? { email: d.email, password: d.password }
-            : {
-                name: d.name,
-                company: d.company,
-                email: d.email,
-                password: d.password,
-                terms_accepted: true,
-                terms_version: '2026-11-08',
-                personal_data_consent: true,
-                consent_version: '2026-11-08',
-              }
-        )
+      const result = await post<Session & { confirmation_required?: boolean; email?: string }>(
+        `/auth/${login ? 'login' : 'register'}`,
+        login
+          ? { email: d.email, password: d.password }
+          : {
+              name: d.name,
+              company: d.company,
+              inn: d.inn,
+              email: d.email,
+              password: d.password,
+              terms_accepted: true,
+              terms_version: '2026-11-08',
+              personal_data_consent: true,
+              consent_version: '2026-11-08',
+            }
       );
+      if (result.confirmation_required) setSentTo(result.email || String(d.email));
+      else await load(result);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -713,7 +715,26 @@ function Access() {
                   {t('Компания')}
                   <input name="company" autoComplete="organization" required maxLength={200} />
                 </label>
+                <label>
+                  {t('ИНН компании')}
+                  <input
+                    name="inn"
+                    inputMode="numeric"
+                    pattern="[0-9]{10}|[0-9]{12}"
+                    title={t('10 цифр для организации или 12 для ИП')}
+                    required
+                    maxLength={12}
+                  />
+                </label>
               </>
+            )}
+            {sentTo && (
+              <p className="pub-caption" role="status">
+                {t(
+                  'Мы отправили ссылку на {0}. Откройте её, чтобы подтвердить адрес и войти в кабинет. Письмо может попасть в «Спам».',
+                  [sentTo]
+                )}
+              </p>
             )}
             <label>
               {t('Рабочая почта')}

@@ -2,6 +2,7 @@
 async function signup(page: Page, suffix: string) {
   await page.getByLabel('Ваше имя', { exact: true }).fill('Анна');
   await page.getByLabel('Компания', { exact: true }).fill('ООО Практика');
+  await page.getByLabel('ИНН компании', { exact: true }).fill('7701234567');
   await page
     .getByLabel('Рабочая почта', { exact: true })
     .fill(`commercial-${suffix}-${Date.now()}@example.ru`);

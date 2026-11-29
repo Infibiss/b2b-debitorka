@@ -37,14 +37,15 @@ def test_password_change_keeps_this_session_and_ends_others(client):
 
 
 def test_registration_sends_confirmation_and_link_confirms_once(client, service_mail):
-    register(client)
-    me = client.get('/api/auth/me').json()['user']
-    assert me['email_confirmed'] is False and me['confirmation_available'] is True
+    created = client.post('/api/auth/register', json={'name': 'Анна', 'company': 'ООО Поставка', 'email': 'finance@example.ru', 'password': PASSWORD})
+    assert created.json()['confirmation_required'] is True
     assert len(service_mail) == 1 and service_mail[0][0] == 'finance@example.ru'
     token = service_mail[0][1].split('#confirm=')[1]
     with database(client.app.state.config) as c:
         assert token not in str([dict(row) for row in c.execute('SELECT * FROM email_tokens')])
-    assert client.post('/api/auth/confirm-email', json={'token': token}).json() == {'detail': 'Почта подтверждена'}
+    confirmed = client.post('/api/auth/confirm-email', json={'token': token}).json()
+    assert confirmed['detail'] == 'Почта подтверждена' and confirmed['user']['confirmation_available'] is True
+    client.headers['X-CSRF-Token'] = confirmed['csrf_token']
     assert client.get('/api/auth/me').json()['user']['email_confirmed'] is True
     assert client.post('/api/auth/confirm-email', json={'token': token}).status_code == 400
     # Already confirmed: asking again sends nothing.
@@ -82,3 +83,36 @@ def test_requisites_by_inn(client, monkeypatch):
     assert calls == [{'query': '7701234567', 'count': 10, 'branch_type': 'MAIN'}]
     assert client.get('/api/recovery/organization/lookup?inn=7701234568').status_code == 404
     assert client.get('/api/recovery/organization/lookup?inn=12345').status_code == 422
+
+
+def test_signup_with_inn_waits_for_confirmation_and_link_opens_the_workspace(client, service_mail, monkeypatch):
+    monkeypatch.delenv('DADATA_API_KEY', raising=False)
+    monkeypatch.delenv('MANDATO_INTEGRATIONS_JSON', raising=False)
+    created = client.post('/api/auth/register', json={'name': 'Анна', 'company': 'ООО Берёзка', 'inn': '7701234567', 'email': 'new@example.ru', 'password': PASSWORD})
+    assert created.status_code == 201 and created.json() == {'confirmation_required': True, 'email': 'new@example.ru'}
+    assert 'mandato_session' not in created.cookies
+    assert client.get('/api/auth/me').status_code == 401
+    refused = client.post('/api/auth/login', json={'email': 'new@example.ru', 'password': PASSWORD})
+    assert refused.status_code == 403 and 'Подтвердите почту' in refused.json()['detail']
+    token = service_mail[0][1].split('#confirm=')[1]
+    confirmed = client.post('/api/auth/confirm-email', json={'token': token})
+    assert confirmed.status_code == 200 and confirmed.json()['user']['email_confirmed'] is True
+    client.headers['X-CSRF-Token'] = confirmed.json()['csrf_token']
+    assert client.get('/api/recovery/organization').json()['inn'] == '7701234567'
+    client.post('/api/auth/logout')
+    assert client.post('/api/auth/login', json={'email': 'new@example.ru', 'password': PASSWORD}).status_code == 200
+
+
+def test_signup_rejects_a_malformed_inn(client):
+    response = client.post('/api/auth/register', json={'name': 'Анна', 'company': 'ООО', 'inn': '12345', 'email': 'bad@example.ru', 'password': PASSWORD})
+    assert response.status_code == 422
+
+
+def test_signup_fills_company_details_from_the_register(client, monkeypatch):
+    monkeypatch.setenv('DADATA_API_KEY', 'test-only-key')
+    monkeypatch.setattr(integration_providers, 'request_json', lambda url, headers, body, **_: PARTY)
+    created = client.post('/api/auth/register', json={'name': 'Анна', 'company': 'Берёзка', 'inn': '7701234567', 'email': 'fill@example.ru', 'password': PASSWORD})
+    assert created.status_code == 201
+    client.headers['X-CSRF-Token'] = created.json()['csrf_token']
+    organization = client.get('/api/recovery/organization').json()
+    assert organization['ogrn'] == '1027700000001' and organization['signatory'] == 'Генеральный директор Иванов Иван Иванович'

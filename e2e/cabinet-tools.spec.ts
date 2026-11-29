@@ -7,6 +7,7 @@ async function signUp(page: Page) {
   await page.goto('/app?mode=register');
   await page.getByLabel('Ваше имя').fill('Анна');
   await page.getByLabel('Компания', { exact: true }).fill('ООО Поставка');
+  await page.getByLabel('ИНН компании', { exact: true }).fill('7701234567');
   await page.getByLabel('Рабочая почта').fill(email);
   await page.getByLabel('Пароль', { exact: true }).fill(password);
   for (const box of await page.getByRole('checkbox').all()) await box.check();

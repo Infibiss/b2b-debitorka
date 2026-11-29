@@ -7,6 +7,7 @@ async function signUp(page: import('@playwright/test').Page) {
   await page.goto('/app?mode=register');
   await page.getByLabel('Ваше имя').fill('Анна');
   await page.getByLabel('Компания', { exact: true }).fill('ООО Поставка');
+  await page.getByLabel('ИНН компании', { exact: true }).fill('7701234567');
   await page.getByLabel('Рабочая почта').fill(email);
   await page.getByLabel('Пароль', { exact: true }).fill(password);
   for (const box of await page.getByRole('checkbox').all()) await box.check();
@@ -95,6 +96,7 @@ async function signUpInEnglish(page: import('@playwright/test').Page) {
   await page.goto('/app?mode=register&lang=en');
   await page.getByLabel('Your name').fill('Anna');
   await page.getByLabel('Company', { exact: true }).fill('Supply LLC');
+  await page.getByLabel('Company INN', { exact: true }).fill('7701234567');
   await page.getByLabel('Work email').fill(`en-${Date.now()}@example.ru`);
   await page.getByLabel('Password', { exact: true }).fill(password);
   for (const box of await page.getByRole('checkbox').all()) await box.check();

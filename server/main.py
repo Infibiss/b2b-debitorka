@@ -4,6 +4,7 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import os
 import secrets
 import smtplib
@@ -289,6 +290,27 @@ def get_user(request: Request):
     return dict(user) | {'role': role}
 
 
+def prefill_organization(config, tenant_id, inn):
+    """Company details from the state register right after sign-up; only empty fields are filled."""
+    from . import integration_providers as providers
+    settings = providers.binding(tenant_id, 'dadata')
+    if not providers.configured(settings, 'dadata'):
+        return
+    try:
+        found = providers.read_party(settings, inn)
+    except providers.ProviderUnavailable:
+        return
+    if not found:
+        return
+    with database(config, write=True) as connection:
+        row = connection.execute("SELECT data_json FROM recovery_organization WHERE tenant_id=?", (tenant_id,)).fetchone()
+        current = json.loads(row["data_json"]) if row else {}
+        for key in ('full_name', 'ogrn', 'legal_address', 'signatory'):
+            if found.get(key) and (not current.get(key) or key == 'full_name'):
+                current[key] = found[key]
+        connection.execute("UPDATE recovery_organization SET data_json=?,updated_at=? WHERE tenant_id=?", (json.dumps(current, ensure_ascii=False), now(), tenant_id))
+
+
 def insert_invoice(connection, tenant_id, data):
     return create_invoice(connection, tenant_id, data)
 
@@ -356,8 +378,14 @@ def create_app():
                     connection.execute("INSERT INTO registration_acceptances(user_id,tenant_id,terms_version,accepted_at) VALUES(?,?,?,?)", (user_id, tenant_id, data.terms_version, now()))
                 if data.personal_data_consent is True:
                     connection.execute("INSERT INTO personal_data_consents(user_id,tenant_id,document_version,accepted_at) VALUES(?,?,?,?)", (user_id, tenant_id, data.consent_version, now()))
+                if data.inn:
+                    connection.execute("INSERT INTO recovery_organization VALUES(?,?,?)", (tenant_id, json.dumps(dict(full_name=data.company, inn=data.inn), ensure_ascii=False), now()))
+                    tasks.add_task(prefill_organization, config, tenant_id, data.inn)
                 user = {"id": user_id, "name": data.name, "company": data.company, "email": data.email, "tenant_id": tenant_id}
                 tasks.add_task(queue_confirmation, config, user_id)
+                if confirmation_required():
+                    # Owner 29.11: the workspace opens only after the address is confirmed.
+                    return JSONResponse({"confirmation_required": True, "email": data.email}, 201)
                 return create_session(connection, user, config, 201)
         except sqlite3.IntegrityError:
             problem(409, "Аккаунт с таким email уже существует")
@@ -380,6 +408,12 @@ def create_app():
                 refused = False
         if refused:
             problem(401, "Неверный email или пароль")
+        if confirmation_required():
+            with database(config) as connection:
+                confirmed = email_confirmed(connection, user["id"], user["email"])
+            if not confirmed:
+                queue_confirmation(config, user["id"])
+                problem(403, f"Подтвердите почту {user['email']}: мы отправили ссылку. Проверьте также папку «Спам».")
         with database(config, write=True) as connection:
             user = connection.execute("SELECT u.*,t.company FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=?", (user["id"],)).fetchone()
             from .organizations import active_tenant
@@ -405,6 +439,10 @@ def create_app():
     @application.get("/api/auth/me")
     def me(user=Depends(get_user)):
         return {"user": public_user(user), "csrf_token": user["csrf_token"]}
+
+    def confirmation_required():
+        """Confirmation is enforced only where service mail can deliver the link."""
+        return recovery_configured() and bool(config.app_url)
 
     def public_user(user):
         with database(config) as connection:

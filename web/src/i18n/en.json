@@ -2230,5 +2230,11 @@
   "Сначала отправьте должнику копию иска с приложениями (ст. 125 АПК РФ) и отметьте отправку.": "First send the debtor a copy of the lawsuit with attachments (Art. 125 APC) and record it.",
   "Отправьте должнику копию иска с приложениями заказным письмом и отметьте трек-номер: без этого суд оставит иск без движения.": "Send the debtor a copy of the lawsuit with attachments by registered mail and record the tracking number, otherwise the court will not proceed.",
   "Должник оплатил после подачи в суд. Подайте отказ от иска или уточните требования; госпошлину можно взыскать с должника (ст. 110 АПК РФ).": "The debtor paid after the claim was filed. Withdraw or reduce the claim; the court fee can be recovered from the debtor (Art. 110 APC).",
-  "Счета оплачены, по судебному акту ещё {0} ₽: проценты и пошлина. Если должник заплатил и их, нажмите «Закрыть по соглашению».": "Invoices are paid; {0} ₽ of interest and court fee is still owed under the court act. If the debtor has paid them too, press “Close by agreement”."
+  "Счета оплачены, по судебному акту ещё {0} ₽: проценты и пошлина. Если должник заплатил и их, нажмите «Закрыть по соглашению».": "Invoices are paid; {0} ₽ of interest and court fee is still owed under the court act. If the debtor has paid them too, press “Close by agreement”.",
+  "ИНН компании": "Company INN",
+  "10 цифр для организации или 12 для ИП": "10 digits for a company or 12 for a sole proprietor",
+  "Проверьте почту": "Check your email",
+  "Мы отправили ссылку на {0}. Откройте её, чтобы подтвердить адрес и войти в кабинет. Письмо может попасть в «Спам».": "We sent a link to {0}. Open it to confirm the address and enter the workspace. The message may land in spam.",
+  "Не пришло за 5 минут? Попробуйте войти: мы отправим ссылку ещё раз.": "Nothing after 5 minutes? Try to sign in and we will send the link again.",
+  "Перейти ко входу": "Go to sign-in"
 }
