@@ -184,6 +184,7 @@ VARIABLES = {
     'pretrial_days': 'Дней на ответ', 'claim_sent_on': 'Дата отправки претензии', 'claim_reference': 'Трек-номер или ЭДО',
     'court.name': 'Название суда', 'court.address': 'Адрес суда', 'case_number': 'Номер дела', 'act_on': 'Дата судебного акта',
     'calculation': 'Расчёт по счетам', 'contact_person': 'Контактное лицо должника', 'writ_number': 'Номер исполнительного документа', 'writ_on': 'Дата исполнительного документа', 'bank.name': 'Банк должника',
+    'balance_words': 'Остаток прописью', 'claim_total_words': 'Цена требования прописью', 'pay_by': 'Оплатить до (сегодня + дней на ответ)',
 }
 _TOKEN = re.compile(r'\{\{\s*([a-z_.]+)\s*\}\}')
 

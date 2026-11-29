@@ -100,8 +100,10 @@ class GuardMiddleware:
                 return await JSONResponse({"detail": "Некорректный Content-Length"}, 400)(scope, receive, send)
             from .recovery_recognition import MAX_BODY_BYTES, UPLOAD_PATH
             from .org_documents import BODY_BYTES as ORG_BODY_BYTES, UPLOAD_PATH as ORG_UPLOAD_PATH
+            from .portfolio import EVIDENCE_BODY_BYTES, EVIDENCE_UPLOAD
             body_limit = (MAX_BODY_BYTES if scope["path"] == UPLOAD_PATH else REGISTER_BODY_BYTES if scope["path"] in REGISTER_PATHS
-                          else ORG_BODY_BYTES if scope["path"] == ORG_UPLOAD_PATH else self.config.max_body_bytes)
+                          else ORG_BODY_BYTES if scope["path"] == ORG_UPLOAD_PATH
+                          else EVIDENCE_BODY_BYTES if EVIDENCE_UPLOAD.match(scope["path"]) else self.config.max_body_bytes)
             if declared > body_limit:
                 return await JSONResponse({"detail": "Размер запроса превышает допустимый"}, 413)(scope, receive, send)
             chunks, size = [], 0

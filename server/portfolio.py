@@ -1,4 +1,5 @@
 """Immutable portfolio audits assembled from actual tenant source records."""
+import re
 import base64
 import binascii
 import csv
@@ -52,13 +53,19 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), default=str)
 
 
+MAX_EVIDENCE_FILE = 10_000_000
+# base64 of a 10 MB scan plus JSON
+EVIDENCE_BODY_BYTES = 13_600_000
+EVIDENCE_UPLOAD = re.compile(r'^/api/portfolio/invoices/[^/]+/evidence$')
+
+
 class EvidenceInput(Input):
     kind: Literal['contract', 'performance', 'payment_terms', 'reconciliation', 'correspondence', 'other']
     reference: str = Field(min_length=3, max_length=1000)
     occurred_on: date
     note: str = Field(default='', max_length=3000)
     filename: str = Field(default='', max_length=150)
-    content_base64: str = Field(default='', max_length=1_400_000)
+    content_base64: str = Field(default='', max_length=EVIDENCE_BODY_BYTES)
 
     @field_validator('occurred_on')
     @classmethod
@@ -305,7 +312,7 @@ def create_router(ctx):
         if data.content_base64:
             try: content = base64.b64decode(data.content_base64, validate=True)
             except (ValueError, binascii.Error): ctx.problem(422, 'Не удалось прочитать файл')
-            if len(content)>1_000_000: ctx.problem(422, 'Документ должен быть не больше 1 МБ')
+            if len(content)>MAX_EVIDENCE_FILE: ctx.problem(422, 'Документ должен быть не больше 10 МБ')
             name = data.filename.casefold()
             valid = (name.endswith('.pdf') and content.startswith(b'%PDF-')) or (name.endswith('.png') and content.startswith(b'\x89PNG\r\n\x1a\n')) or (name.endswith(('.jpg','.jpeg')) and content.startswith(b'\xff\xd8\xff'))
             if not valid: ctx.problem(422, 'Допустимы PDF, PNG и JPEG с соответствующим содержимым')
@@ -318,6 +325,14 @@ def create_router(ctx):
             ctx.event(c,user['tenant_id'],invoice_id,'portfolio_evidence','Зарегистрирован документ',data.reference)
             row=c.execute('SELECT * FROM portfolio_evidence WHERE id=? AND tenant_id=?',(key,user['tenant_id'])).fetchone()
             return evidence_view(row)
+
+    @router.delete('/evidence/{evidence_id}')
+    def delete_evidence(evidence_id: str, user=Depends(ctx.get_user)):
+        with ctx.database(ctx.config, write=True) as c:
+            row = c.execute('DELETE FROM portfolio_evidence WHERE id=? AND tenant_id=? RETURNING invoice_id,reference', (evidence_id, user['tenant_id'])).fetchone()
+            if row is None: ctx.problem(404, 'Документ не найден')
+            ctx.event(c, user['tenant_id'], row['invoice_id'], 'portfolio_evidence_deleted', 'Документ удалён', row['reference'])
+        return {'ok': True}
 
     @router.get('/evidence/{evidence_id}/download')
     def download(evidence_id: str, user=Depends(ctx.get_user)):

@@ -2212,5 +2212,18 @@
   "Доверенность действует до": "Power of attorney valid until",
   "Скачать пакет для суда": "Download court package",
   "В архиве: последние версии заявлений, файлы по долгу, действующие документы организации и опись с тем, что ещё проверить.": "The archive holds the latest claims, the debt files, the current company documents and an inventory of what to check.",
-  "Скачать": "Download"
+  "Скачать": "Download",
+  "Текст напоминания на почту": "Email reminder text",
+  "Оставьте пустым, чтобы отправлять стандартный текст. Подстановки: {документ}, {счета}, {сумма}, {реквизиты}, {компания}.": "Leave empty to send the standard text. Placeholders: {документ}, {счета}, {сумма}, {реквизиты}, {компания}.",
+  "Напоминание об оплате {документ}": "Payment reminder {документ}",
+  "Здравствуйте!\n\nПросим уточнить дату оплаты:\n{счета}\n\nЕсли платёж уже отправлен, сообщите его реквизиты для сверки.": "Hello!\n\nPlease confirm the payment date:\n{счета}\n\nIf the payment has been sent, share its details for reconciliation.",
+  "Данные заполнены. Внимание: по реестру должник не действует — проверьте, есть ли смысл взыскивать.": "Details filled in. Note: the register shows the debtor as not active — check whether recovery makes sense.",
+  "Адрес и ОГРН заполнены из реестра. Проверьте и сохраните.": "Address and OGRN filled in from the register. Check and save.",
+  "Заполнить по ИНН {0}": "Fill in by INN {0}",
+  "Выберите PDF или изображение до 10 МБ.": "Choose a PDF or an image up to 10 MB.",
+  "Файл (PDF или изображение до 10 МБ, необязательно)": "File (PDF or image up to 10 MB, optional)",
+  "Удалить документ «{0}»?": "Delete the document “{0}”?",
+  "Документ удалён": "Document deleted",
+  "Добавлен документ по долгу": "Debt document added",
+  "Удалён документ по долгу": "Debt document deleted"
 }

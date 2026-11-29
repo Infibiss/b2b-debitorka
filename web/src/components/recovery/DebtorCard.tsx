@@ -137,6 +137,29 @@ function DetailsForm({
     custom_status: debtor.custom_status,
   };
   const [form, setForm] = useState(initial);
+  const [looking, setLooking] = useState(false);
+  function fillByInn() {
+    setLooking(true);
+    api<Record<string, string>>(`/recovery/organization/lookup?inn=${debtor.inn}`)
+      .then((found) => {
+        setForm((current) => ({
+          ...current,
+          legal_address: found.legal_address || current.legal_address,
+          ogrn: found.ogrn || current.ogrn,
+          contact_person: current.contact_person || found.signatory || '',
+        }));
+        notify(
+          found.state && found.state !== 'ACTIVE'
+            ? t(
+                'Данные заполнены. Внимание: по реестру должник не действует — проверьте, есть ли смысл взыскивать.'
+              )
+            : t('Адрес и ОГРН заполнены из реестра. Проверьте и сохраните.'),
+          Boolean(found.state && found.state !== 'ACTIVE')
+        );
+      })
+      .catch((error) => notify(error.message, true))
+      .finally(() => setLooking(false));
+  }
   const rows: [keyof typeof form, string][] = [
     ['legal_address', t('Юридический адрес должника')],
     ['ogrn', t('ОГРН должника')],
@@ -163,6 +186,16 @@ function DetailsForm({
           .catch((error) => notify(error.message, true));
       }}
     >
+      {/^(\d{10}|\d{12})$/.test(debtor.inn || '') && (
+        <button
+          type="button"
+          className="button button-outline rc-span"
+          disabled={looking}
+          onClick={fillByInn}
+        >
+          {looking ? t('Ищем…') : t('Заполнить по ИНН {0}', [debtor.inn])}
+        </button>
+      )}
       {rows.map(([key, label]) => (
         <label key={key}>
           {label}

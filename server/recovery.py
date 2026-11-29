@@ -10,7 +10,7 @@ import csv
 import hashlib
 import io
 import json
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,6 +27,7 @@ from .database import database
 from .legal import _ensure_rates, calculate_debt
 from .legal_fees import TARIFF
 from .models import Input, single_line
+from .money_words import rubles_in_words
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS recovery_case_states (
@@ -187,6 +188,17 @@ class Automation(Input):
     court_min_amount: Annotated[StrictInt, Field(ge=0)] = 5_000_000
     auto_enforcement: StrictBool = False
     auto_archive_paid: StrictBool = False
+    reminder_subject: Line = ''
+    reminder_body: Annotated[str, Field(max_length=3000)] = ''
+
+    @field_validator('reminder_subject', 'reminder_body')
+    @classmethod
+    def known_placeholders(cls, value):
+        from .workflow import reminder_placeholders_error
+        error = reminder_placeholders_error(value)
+        if error:
+            raise ValueError(error)
+        return value
 
     @model_validator(mode='after')
     def consistent(self):
@@ -474,6 +486,8 @@ def document_values(view, organization, *, duty=None):
         'claim_reference': state.get('claim_reference'), 'court.name': details.get('court_name'), 'court.address': details.get('court_address'),
         'case_number': state.get('case_number'), 'act_on': day(state.get('act_on')), 'writ_number': state.get('writ_number'), 'writ_on': day(state.get('writ_on')),
         'bank.name': details.get('bank_name'), 'calculation': calculation_text(invoices, today), 'contact_person': details.get('contact_person'),
+        'balance_words': rubles_in_words(view['balance']), 'claim_total_words': rubles_in_words(claim_total),
+        'pay_by': day(today + timedelta(days=int(state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS))),
     }, claim_total
 
 
@@ -1018,7 +1032,8 @@ def create_router(ctx):
             # Email reminders run through the established worker and its stored policy.
             old = current_policy(c, tenant)
             policy = dict(enabled=bool(data.enabled and data.channels.email.enabled and mail), cooldown_days=data.channels.email.repeat_days, weekdays=data.weekdays,
-                          start_hour=data.start_hour, end_hour=data.end_hour, auto_record_promises=old.get('auto_record_promises', True), auto_record_disputes=old.get('auto_record_disputes', True), version=old['version'] + 1)
+                          start_hour=data.start_hour, end_hour=data.end_hour, auto_record_promises=old.get('auto_record_promises', True), auto_record_disputes=old.get('auto_record_disputes', True), version=old['version'] + 1,
+                          min_amount=data.channels.email.min_amount, reminder_subject=data.reminder_subject, reminder_body=data.reminder_body)
             c.execute('INSERT INTO workflow_policies VALUES(?,?,?,?,?,?)', (f.uid(), tenant, policy['version'], f._request_json(policy), user['id'], stamp))
         return payload | dict(mail_connected=mail)
 

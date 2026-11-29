@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Download } from 'lucide-react';
-import { api, dateText, money, post, today } from '../../api';
+import { Download, Trash2 } from 'lucide-react';
+import { api, dateText, del, money, post, today } from '../../api';
 import { t } from '../../i18n';
 import type { DebtorDetail, Notify } from './types';
 
@@ -10,7 +10,7 @@ const kinds: [string, string][] = [
   ['reconciliation', t('Акт сверки')],
   ['correspondence', t('Переписка с должником')],
 ];
-const MAX_FILE = 1_000_000;
+const MAX_FILE = 10_000_000;
 
 type Evidence = {
   id: string;
@@ -61,7 +61,7 @@ export function EvidencePanel({
     const file = data.get('file') as File | null;
     const attached = file && file.size > 0 ? file : null;
     if (attached && attached.size > MAX_FILE) {
-      notify(t('Выберите PDF или изображение до 1 МБ.'), true);
+      notify(t('Выберите PDF или изображение до 10 МБ.'), true);
       return;
     }
     setBusy(true);
@@ -93,6 +93,21 @@ export function EvidencePanel({
       items.findIndex((other) => other.kind === item.kind && other.reference === item.reference) ===
       index
   );
+  async function remove(item: Evidence) {
+    if (!window.confirm(t('Удалить документ «{0}»?', [item.reference]))) return;
+    try {
+      // The same document is often attached to every open invoice: remove all copies.
+      for (const copy of items.filter(
+        (other) => other.kind === item.kind && other.reference === item.reference
+      ))
+        await del(`/portfolio/evidence/${copy.id}`);
+      load();
+      onSaved();
+      notify(t('Документ удалён'));
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
   const kindName = (kind: string) =>
     kinds.find(([key]) => key === kind)?.[1] ?? t('Другой документ');
   return (
@@ -104,12 +119,19 @@ export function EvidencePanel({
             <span>
               {kindName(item.kind)} · {item.reference} · {dateText(item.occurred_on)}
             </span>
-            {item.download_url && (
-              <a href={item.download_url}>
-                <Download size={14} />
-                {item.filename}
-              </a>
-            )}
+            <span className="rc-doc-actions">
+              {item.download_url && (
+                <a href={item.download_url}>
+                  <Download size={14} />
+                  {item.filename}
+                </a>
+              )}
+              {!debtor.read_only && (
+                <button type="button" aria-label={t('Удалить')} onClick={() => void remove(item)}>
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </span>
           </li>
         ))}
         {unique.length === 0 && (
@@ -157,7 +179,7 @@ export function EvidencePanel({
             </select>
           </label>
           <label>
-            {t('Файл (PDF или изображение до 1 МБ, необязательно)')}
+            {t('Файл (PDF или изображение до 10 МБ, необязательно)')}
             <input name="file" type="file" accept=".pdf,image/*" />
           </label>
           <div className="rc-action-buttons">

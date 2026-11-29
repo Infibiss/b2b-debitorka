@@ -130,6 +130,28 @@ def migrate_roles(connection):
         connection.execute("ALTER TABLE workflow_invitations ADD COLUMN role TEXT NOT NULL DEFAULT 'accountant'")
 
 
+REMINDER_PLACEHOLDERS = {
+    '{документ}': 'договор или номер счёта',
+    '{счета}': 'список счетов с остатками',
+    '{сумма}': 'общий остаток, ₽',
+    '{реквизиты}': 'ваши банковские реквизиты',
+    '{компания}': 'название вашей компании',
+}
+DEFAULT_REMINDER_SUBJECT = 'Напоминание об оплате {документ}'
+DEFAULT_REMINDER_BODY = 'Здравствуйте!\n\nПросим уточнить дату оплаты:\n{счета}\n\nЕсли платёж уже отправлен, сообщите его реквизиты для сверки.'
+
+
+def reminder_placeholders_error(text):
+    unknown = sorted(set(re.findall(r'\{[^{}]*\}', text or '')) - set(REMINDER_PLACEHOLDERS))
+    return 'Неизвестные подстановки: ' + ', '.join(unknown) if unknown else ''
+
+
+def render_reminder(template, values):
+    for key, value in values.items():
+        template = template.replace(key, value)
+    return template
+
+
 def membership_role(connection, user):
     row = connection.execute('''SELECT role FROM workflow_memberships WHERE user_id=? AND tenant_id=?
         UNION SELECT role FROM organization_memberships WHERE user_id=? AND tenant_id=?''', (user['id'], user['tenant_id'], user['id'], user['tenant_id'])).fetchone()
@@ -380,12 +402,18 @@ def schedule_jobs(config):
                 if len(emails) != 1:
                     _exception(c, tenant, item['id'], inv['id'], 'contact_ambiguous', 'У счетов дела разные получатели: проверьте адрес', 'recipients:' + item['id'])
                     continue
+                total = sum(f.balance(f.load_invoice(c, tenant, key)) for key in item['invoice_ids'])
+                # The email channel's amount threshold from the automation rules.
+                if total < policy.get('min_amount', 0): continue
                 source = f"{item['id']}:{policy['version']}:{datetime.now(business_timezone()).date()}"
-                subject = 'Напоминание об оплате ' + (item['contract_number'] or 'счёта № ' + inv['number'])
                 lines = [f"№ {f.load_invoice(c, tenant, key)['number']}: остаток {f.money(f.balance(f.load_invoice(c, tenant, key)))} ₽" for key in item['invoice_ids']]
                 settings = c.execute('SELECT * FROM settings WHERE tenant_id=?', (tenant,)).fetchone()
-                body = 'Здравствуйте!\n\nПросим уточнить дату оплаты:\n' + '\n'.join(lines) + '\n\nЕсли платёж уже отправлен, сообщите его реквизиты для сверки.'
-                if settings['bank_details']: body += '\n\nРеквизиты: ' + settings['bank_details']
+                company = c.execute('SELECT company FROM tenants WHERE id=?', (tenant,)).fetchone()['company']
+                values = {'{документ}': item['contract_number'] or 'счёта № ' + inv['number'], '{счета}': '\n'.join(lines),
+                          '{сумма}': f.money(total), '{реквизиты}': settings['bank_details'] or '', '{компания}': company}
+                subject = single_line(render_reminder(policy.get('reminder_subject') or DEFAULT_REMINDER_SUBJECT, values))[:300]
+                body = render_reminder(policy.get('reminder_body') or DEFAULT_REMINDER_BODY, values)
+                if settings['bank_details'] and '{реквизиты}' not in (policy.get('reminder_body') or ''): body += '\n\nРеквизиты: ' + settings['bank_details']
                 cursor = c.execute('''INSERT INTO workflow_jobs(id,tenant_id,case_id,invoice_id,counterparty_id,recipient,policy_version,snapshot_hash,subject,body,status,source_key,created_at)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,source_key) DO NOTHING''',
                     (f.uid(), tenant, item['id'], inv['id'], inv['counterparty_id'], inv['email'], policy['version'], _snapshot(c, tenant, item), subject, body, 'queued', source, f.timestamp()))

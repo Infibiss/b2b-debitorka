@@ -51,6 +51,8 @@ ACTIONS = (
     ('POST', r'/api/organizations/documents', 'Добавлен документ организации'),
     ('DELETE', rf'/api/organizations/documents/{ID}', 'Удалён документ организации'),
     ('POST', r'/api/recovery/recognitions', 'Распознавание документа'),
+    ('POST', rf'/api/portfolio/invoices/{ID}/evidence', 'Добавлен документ по долгу'),
+    ('DELETE', rf'/api/portfolio/evidence/{ID}', 'Удалён документ по долгу'),
     ('POST', r'/api/commercial/.*', 'Заявка по тарифу'),
     ('PUT', rf'/api/recovery/dashboards/{ID}', 'Настройка графиков'),
 )

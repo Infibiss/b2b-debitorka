@@ -126,6 +126,8 @@ type Automation = {
   court_min_amount: number;
   auto_enforcement: boolean;
   auto_archive_paid: boolean;
+  reminder_subject?: string;
+  reminder_body?: string;
 };
 const tierNames = {
   claim_soft: t('Мягкое уведомление'),
@@ -365,6 +367,35 @@ export function AutomationForm({ notify, onSaved }: { notify: Notify; onSaved: (
           })}
         </tbody>
       </table>
+      <h3>{t('Текст напоминания на почту')}</h3>
+      <p className="rc-muted">
+        {t(
+          'Оставьте пустым, чтобы отправлять стандартный текст. Подстановки: {документ}, {счета}, {сумма}, {реквизиты}, {компания}.'
+        )}
+      </p>
+      <div className="rc-grid">
+        <label className="rc-span">
+          {t('Тема')}
+          <input
+            value={form.reminder_subject ?? ''}
+            placeholder={t('Напоминание об оплате {документ}')}
+            maxLength={300}
+            onChange={(e) => setForm({ ...form, reminder_subject: e.target.value })}
+          />
+        </label>
+        <label className="rc-span">
+          {t('Текст письма')}
+          <textarea
+            rows={6}
+            value={form.reminder_body ?? ''}
+            maxLength={3000}
+            placeholder={t(
+              'Здравствуйте!\n\nПросим уточнить дату оплаты:\n{счета}\n\nЕсли платёж уже отправлен, сообщите его реквизиты для сверки.'
+            )}
+            onChange={(e) => setForm({ ...form, reminder_body: e.target.value })}
+          />
+        </label>
+      </div>
       <h3>{t('Расписание')}</h3>
       <div className="rc-weekdays">
         {days.map((label, index) => (

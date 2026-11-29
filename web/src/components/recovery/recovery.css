@@ -2582,3 +2582,21 @@
 .rc-org-docs > .rc-muted + .rc-muted {
   margin-top: 8px;
 }
+@media (max-width: 520px) {
+  .rc-settings .rc-table {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .rc-settings .rc-table th,
+  .rc-settings .rc-table td {
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .rc-settings .rc-table input:not([type='checkbox']) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+}
