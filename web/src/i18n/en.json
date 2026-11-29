@@ -2225,5 +2225,9 @@
   "Удалить документ «{0}»?": "Delete the document “{0}”?",
   "Документ удалён": "Document deleted",
   "Добавлен документ по долгу": "Debt document added",
-  "Удалён документ по долгу": "Debt document deleted"
+  "Удалён документ по долгу": "Debt document deleted",
+  "Копия иска отправлена должнику": "Copy of the lawsuit sent to the debtor",
+  "Сначала отправьте должнику копию иска с приложениями (ст. 125 АПК РФ) и отметьте отправку.": "First send the debtor a copy of the lawsuit with attachments (Art. 125 APC) and record it.",
+  "Отправьте должнику копию иска с приложениями заказным письмом и отметьте трек-номер: без этого суд оставит иск без движения.": "Send the debtor a copy of the lawsuit with attachments by registered mail and record the tracking number, otherwise the court will not proceed.",
+  "Должник оплатил после подачи в суд. Подайте отказ от иска или уточните требования; госпошлину можно взыскать с должника (ст. 110 АПК РФ).": "The debtor paid after the claim was filed. Withdraw or reduce the claim; the court fee can be recovered from the debtor (Art. 110 APC)."
 }

@@ -408,7 +408,9 @@ def summarize(debtor_id, invoices, context, *, state=None):
                 oldest_due_on=min((item['due_on'] for item in open_invoices), default=None), route=state['route'], promise_date=state['promise_date'],
                 archived=debtor_id in context.get('archived', ()), phone=details.get('phone') or '', contact_person=details.get('contact_person') or '', contract=details.get('contract') or '',
                 case_number=state.get('case_number') or '', writ_number=state.get('writ_number') or '', court_name=details.get('court_name') or '', duty_amount=state.get('duty_amount'),
-                stage_changed_at=state.get('stage_changed_at'), evidence_score=evidence['score'], steps=rules.steps(status), next_step=rules.next_step(status, evidence=evidence), updated_at=state['updated_at'],
+                stage_changed_at=state.get('stage_changed_at'), evidence_score=evidence['score'], steps=rules.steps(status),
+                next_step=rules.next_step(status, evidence=evidence, route=state.get('route'), copy_sent=bool(details.get('copy_sent_on')),
+                                          paid_in_court=status == 'paid' and bool(state.get('filed_on')) and not state.get('has_court_act')), updated_at=state['updated_at'],
                 _state=state, _evidence=evidence, _invoices=invoices)
 
 
@@ -480,13 +482,17 @@ def document_values(view, organization, *, duty=None):
         'creditor.name': organization.get('full_name'), 'creditor.inn': organization.get('inn'), 'creditor.ogrn': organization.get('ogrn'),
         'creditor.address': organization.get('legal_address'), 'creditor.bank_details': organization.get('bank_details'), 'creditor.signatory': signatory,
         'debtor.name': view['name'], 'debtor.inn': view['inn'], 'debtor.ogrn': details.get('ogrn'), 'debtor.address': details.get('legal_address'),
-        'contract': details.get('contract'), 'performance_documents': details.get('performance_documents'), 'invoices': table, 'interest_text': interest_text or ' ',
+        # One-off supplies without a written contract: the invoices are the basis.
+        'contract': details.get('contract') or 'в упрощённой форме: ' + ', '.join('счёт № ' + item['number'] for item in invoices) + ' и документы о передаче (п. 3 ст. 434, п. 3 ст. 438 ГК РФ)',
+        'performance_documents': details.get('performance_documents'), 'invoices': table, 'interest_text': interest_text or ' ',
         'principal': money(view['balance']), 'balance': money(view['balance']), 'claim_total': money(claim_total), 'duty': money(duty or state.get('duty_amount') or 0),
         'today': day(today), 'pretrial_days': state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS, 'claim_sent_on': day(state.get('claim_sent_on')),
         'claim_reference': state.get('claim_reference'), 'court.name': details.get('court_name'), 'court.address': details.get('court_address'),
         'case_number': state.get('case_number'), 'act_on': day(state.get('act_on')), 'writ_number': state.get('writ_number'), 'writ_on': day(state.get('writ_on')),
         'bank.name': details.get('bank_name'), 'calculation': calculation_text(invoices, today), 'contact_person': details.get('contact_person'),
         'balance_words': rubles_in_words(view['balance']), 'claim_total_words': rubles_in_words(claim_total),
+        'order_duty': money(details.get('order_duty_paid') or 0), 'decision_on': day(details.get('decision_on') or state.get('act_on')),
+        'cedent': details.get('cedent'), 'copy_reference': details.get('copy_reference'),
         'pay_by': day(today + timedelta(days=int(state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS))),
     }, claim_total
 
@@ -579,13 +585,15 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
         if getattr(data, name) in (None, ''):
             f.fail(422, f'Заполните поле: {name}')
     state = view['_state']
+    details = json.loads(state.get('details_json') or '{}')
     route = data.route or state.get('route')
     claim_total = view['balance']
     if action in ('set_route', 'to_court'):
         _, claim_total = document_values(view, context['organization'])
     facts = dict(evidence=view['_evidence'], solvency=rules.solvency_report(context['checks'].get(view['inn'])), claim_sent_on=state.get('claim_sent_on'),
                  route=route, claim_amount=claim_total, disputed=status == 'dispute', order_cancelled=bool(state.get('order_cancelled')),
-                 has_court_act=bool(state.get('has_court_act')), kind=rules.debtor_kind(view['inn']), balance=view['balance'])
+                 has_court_act=bool(state.get('has_court_act')), kind=rules.debtor_kind(view['inn']), balance=view['balance'],
+                 copy_sent_on=details.get('copy_sent_on'))
     reason = rules.guard(action, status, facts=facts)
     if reason:
         f.fail(409, reason)
@@ -626,6 +634,9 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
         values, detail = dict(duty_reference=data.reference), data.reference
     elif action == 'send_to_lawyer':
         generate_document(connection, tenant, view, route, actor_id, context['organization'])
+    elif action == 'copy_sent':
+        details |= dict(copy_sent_on=str(data.sent_on), copy_reference=data.reference)
+        values, detail = dict(details_json=json.dumps(details, ensure_ascii=False)), data.reference
     elif action == 'file':
         values, detail = dict(filed_on=str(data.filed_on), court_reference=data.reference), data.reference
     elif action in ('accepted', 'order_issued'):
@@ -634,9 +645,16 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
             values |= dict(act_on=str(data.act_on), has_court_act=1)
         detail = data.case_number
     elif action == 'order_cancelled':
-        values = dict(order_cancelled=1, route=rules.LAWSUIT, has_court_act=0, act_on=str(data.act_on), claim_amount=None, duty_amount=None)
+        # The duty paid for the order is offset against the lawsuit duty: keep it.
+        if state.get('duty_amount') and state.get('duty_reference'):
+            details |= dict(order_duty_paid=state['duty_amount'], order_duty_reference=state['duty_reference'])
+        details.pop('copy_sent_on', None)
+        values = dict(order_cancelled=1, route=rules.LAWSUIT, has_court_act=0, act_on=str(data.act_on), claim_amount=None, duty_amount=None,
+                      details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'decision_won':
-        values = dict(act_on=str(data.act_on))
+        # The decision date stays when the entry-into-force date is recorded later.
+        details |= dict(decision_on=str(data.act_on))
+        values = dict(act_on=str(data.act_on), details_json=json.dumps(details, ensure_ascii=False))
     elif action == 'in_force':
         values = dict(act_on=str(data.act_on), has_court_act=1)
     elif action == 'to_enforcement' and status == 'order_issued':

@@ -72,6 +72,7 @@ ACTIONS = {
     'duty_paid': (frozenset(('duty_pending',)), 'duty_paid', False, ('reference',)),
     'send_to_lawyer': (frozenset(('duty_paid',)), 'lawyer_review', False, ()),
     'lawyer_approve': (frozenset(('lawyer_review',)), 'ready_to_file', True, ()),
+    'copy_sent': (frozenset(('ready_to_file',)), 'ready_to_file', False, ('sent_on', 'reference')),
     'file': (frozenset(('ready_to_file',)), 'filed', False, ('filed_on', 'reference')),
     'without_motion': (frozenset(('filed', 'hearing')), 'without_motion', False, ('note',)),
     'fix_motion': (frozenset(('without_motion',)), 'filed', False, ('note',)),
@@ -100,7 +101,7 @@ ACTION_LABELS = {
     'send_claim': 'Отметить отправку претензии', 'to_court': 'Передать в суд',
     'set_route': 'Выбрать маршрут', 'duty_paid': 'Пошлина оплачена',
     'send_to_lawyer': 'Отправить юристу', 'lawyer_approve': 'Юрист проверил',
-    'file': 'Отметить подачу', 'without_motion': 'Без движения', 'fix_motion': 'Недостатки устранены',
+    'copy_sent': 'Копия иска отправлена должнику', 'file': 'Отметить подачу', 'without_motion': 'Без движения', 'fix_motion': 'Недостатки устранены',
     'court_returned': 'Заявление возвращено', 'order_issued': 'Приказ вынесен',
     'order_cancelled': 'Приказ отменён', 'accepted': 'Иск принят',
     'decision_won': 'Решение в нашу пользу', 'decision_lost': 'В иске отказано',
@@ -293,7 +294,7 @@ def steps(status):
 def available_actions(status, *, route=None):
     result = [key for key, value in ACTIONS.items() if status in value[0]]
     if route == COURT_ORDER:
-        result = [key for key in result if key != 'accepted']
+        result = [key for key in result if key not in ('accepted', 'copy_sent')]
     elif route == LAWSUIT:
         result = [key for key in result if key != 'order_issued']
     return result
@@ -311,6 +312,8 @@ def guard(action, status, *, facts):
     if action == 'set_route':
         if facts.get('route') == COURT_ORDER and (facts['claim_amount'] > ORDER_LIMIT or facts['disputed'] or facts['order_cancelled']):
             return 'Судебный приказ здесь невозможен: выберите иск.'
+    if action == 'file' and facts.get('route') == LAWSUIT and not facts.get('copy_sent_on'):
+        return 'Сначала отправьте должнику копию иска с приложениями (ст. 125 АПК РФ) и отметьте отправку.'
     if action == 'bankruptcy_intent':
         if not facts.get('has_court_act'):
             return 'Нужен вступивший в силу судебный акт.'
@@ -350,12 +353,17 @@ _NEXT = {
 }
 
 
-def next_step(status, *, evidence):
+def next_step(status, *, evidence, route=None, copy_sent=True, paid_in_court=False):
+    if paid_in_court:
+        return dict(action=None, label=None, urgency='today',
+                    reason='Должник оплатил после подачи в суд. Подайте отказ от иска или уточните требования; госпошлину можно взыскать с должника (ст. 110 АПК РФ).')
     if status not in _NEXT:
         return None
     action, reason, urgency = _NEXT[status]
     if status == 'ready_for_court' and not evidence['ready_for_court']:
         action, reason, urgency = None, 'Для суда не хватает документов. Загрузите их в карточке.', 'today'
+    if status == 'ready_to_file' and route == LAWSUIT and not copy_sent:
+        action, reason, urgency = 'copy_sent', 'Отправьте должнику копию иска с приложениями заказным письмом и отметьте трек-номер: без этого суд оставит иск без движения.', 'today'
     return dict(action=action, label=ACTION_LABELS.get(action), reason=reason, urgency=urgency)
 
 
