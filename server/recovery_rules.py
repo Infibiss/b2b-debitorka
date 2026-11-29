@@ -18,6 +18,9 @@ COURT_ORDER, LAWSUIT = 'court_order', 'statement_of_claim'
 DEFAULT_PRETRIAL_DAYS = 30  # APC RF art. 4(5), unless the contract says otherwise.
 LIMITATION_YEARS = 3  # Civil Code art. 196.
 WRIT_YEARS = 3  # Federal Law 229-FZ art. 21.
+FSSP_OPENING_DAYS = 10  # 229-FZ art. 30: three days to hand over, three to decide, plus post.
+NO_MONEY_DAYS = 60  # Two months without money: ask the bailiff and move for an arrest.
+REPEAT_AFTER_MONTHS = 6  # 229-FZ art. 46(5): after a return for lack of assets.
 ORDER_OBJECTION_DAYS = 10  # APC RF art. 229.5.
 MIN_COURT_WORTHWHILE = 5_000_000  # 50 000 RUB: below this a practising lawyer advises against court.
 BANKRUPTCY_THRESHOLD_COMPANY = 200_000_000  # 2 000 000 RUB, Federal Law 127-FZ art. 6.
@@ -48,6 +51,10 @@ STATUSES = {
     'writ_received': (ENFORCEMENT, 'Исполнительный документ получен'),
     'sent_bank': (ENFORCEMENT, 'Предъявлен в банк'),
     'sent_fssp': (ENFORCEMENT, 'Передан в ФССП'),
+    'writ_recalled': (ENFORCEMENT, 'Лист отозван из банка'),
+    'bank_returned': (ENFORCEMENT, 'Банк вернул лист'),
+    'ip_opened': (ENFORCEMENT, 'Исполнительное производство возбуждено'),
+    'ip_ended': (ENFORCEMENT, 'Производство окончено, лист возвращён'),
     'no_assets': (ENFORCEMENT, 'Имущество не найдено'),
     'bankruptcy_intent': (ENFORCEMENT, 'Намерение о банкротстве'),
     'paid': (CLOSED, 'Оплачено'),
@@ -59,6 +66,11 @@ STATUSES = {
 
 OPEN_STATUSES = frozenset(key for key, value in STATUSES.items() if value[0] != CLOSED)
 PRETRIAL_ACTIVE = frozenset(('new', 'reminders', 'promise_broken', 'claim_sent', 'ready_for_court'))
+# A client who already holds a writ starts enforcement from any status before the court act.
+BEFORE_COURT_ACT = frozenset(key for key, value in STATUSES.items() if value[0] == PRETRIAL) | frozenset((
+    'court_prep', 'lawsuit_prep', 'duty_pending', 'duty_paid', 'lawyer_review', 'ready_to_file', 'filed', 'without_motion', 'hearing'))
+# The original writ is back with the creditor and may go to a bank or the bailiffs.
+WRIT_AT_HAND = frozenset(('writ_received', 'no_assets', 'writ_recalled', 'bank_returned', 'ip_ended'))
 
 # action: (allowed statuses, next status, manager only, required payload fields)
 ACTIONS = {
@@ -86,10 +98,16 @@ ACTIONS = {
     'in_force': (frozenset(('decision',)), 'in_force', False, ('act_on',)),
     'to_enforcement': (frozenset(('order_issued', 'in_force')), 'writ_requested', False, ()),
     'writ_received': (frozenset(('writ_requested',)), 'writ_received', False, ('reference', 'act_on')),
-    'send_bank': (frozenset(('writ_received', 'no_assets')), 'sent_bank', False, ('reference',)),
-    'send_fssp': (frozenset(('writ_received', 'sent_bank', 'no_assets')), 'sent_fssp', False, ('reference',)),
-    'no_assets': (frozenset(('sent_bank', 'sent_fssp')), 'no_assets', False, ('note',)),
-    'bankruptcy_intent': (frozenset(('sent_bank', 'sent_fssp', 'no_assets')), 'bankruptcy_intent', True, ('act_on',)),
+    'writ_in_hand': (BEFORE_COURT_ACT, 'writ_received', False, ('reference', 'writ_on', 'case_number', 'act_on', 'award_amount')),
+    'send_bank': (WRIT_AT_HAND, 'sent_bank', False, ('reference',)),
+    # The bank holds the original: it must be recalled or returned before the bailiffs get it.
+    'send_fssp': (WRIT_AT_HAND, 'sent_fssp', False, ('reference',)),
+    'recall_bank': (frozenset(('sent_bank',)), 'writ_recalled', False, ('act_on',)),
+    'bank_returned': (frozenset(('sent_bank',)), 'bank_returned', False, ('act_on', 'note')),
+    'ip_opened': (frozenset(('sent_fssp',)), 'ip_opened', False, ('reference', 'act_on')),
+    'ip_ended': (frozenset(('sent_fssp', 'ip_opened')), 'ip_ended', False, ('act_on', 'note')),
+    'no_assets': (frozenset(('sent_bank', 'sent_fssp', 'ip_opened')), 'no_assets', False, ('note',)),
+    'bankruptcy_intent': (frozenset(('sent_bank', 'sent_fssp', 'ip_opened', 'ip_ended', 'no_assets')), 'bankruptcy_intent', True, ('act_on',)),
     'settle': (OPEN_STATUSES, 'settled', True, ('note',)),
     'write_off': (OPEN_STATUSES, 'written_off', True, ('note',)),
     'withdraw': (OPEN_STATUSES, 'withdrawn', True, ('note',)),
@@ -107,7 +125,8 @@ ACTION_LABELS = {
     'order_cancelled': 'Приказ отменён', 'accepted': 'Иск принят',
     'decision_won': 'Решение в нашу пользу', 'decision_lost': 'В иске отказано',
     'in_force': 'Решение вступило в силу', 'to_enforcement': 'Перейти к взысканию',
-    'writ_received': 'Лист получен', 'send_bank': 'Предъявить в банк', 'send_fssp': 'Передать в ФССП',
+    'writ_received': 'Лист получен', 'writ_in_hand': 'Лист уже на руках', 'recall_bank': 'Лист отозван из банка',
+    'bank_returned': 'Банк вернул лист', 'ip_opened': 'ИП возбуждено', 'ip_ended': 'ИП окончено, лист вернулся', 'send_bank': 'Предъявить в банк', 'send_fssp': 'Передать в ФССП',
     'no_assets': 'Имущество не найдено', 'bankruptcy_intent': 'Намерение о банкротстве',
     'settle': 'Закрыть по соглашению', 'write_off': 'Списать', 'withdraw': 'Прекратить взыскание',
     'reopen': 'Вернуть в работу',
@@ -138,16 +157,27 @@ def award_remaining(details, balance):
     if not total:
         return None
     paid_since = max(0, (details.get('award_balance') or 0) - balance)
-    return max(0, total - paid_since)
+    # Money received under the writ beyond the invoices (interest, duty).
+    return max(0, total - paid_since - (details.get('award_paid_extra') or 0))
+
+
+def award_summary(details, balance):
+    """Awarded, recovered and left under the court act, or None before an award."""
+    total = details.get('award_total')
+    if not total:
+        return None
+    left = award_remaining(details, balance)
+    return dict(total=total, recovered=total - left, left=left, extra_paid=details.get('award_paid_extra') or 0)
 
 
 def effective_status(state, today, balance, automation):
     """Status as of today: time and money move a debtor without a stored write."""
     status = state['status']
-    if balance <= 0 and status in OPEN_STATUSES:
+    if status in OPEN_STATUSES:
         details = state.get('details_json')
         remaining = award_remaining(json.loads(details) if isinstance(details, str) else (details or {}), balance)
-        if not remaining:
+        # With a court award the case closes when the award is paid; without one, when the invoices are.
+        if remaining == 0 or (remaining is None and balance <= 0):
             return 'paid'
     if status == 'promise' and state.get('promise_date'):
         grace = timedelta(days=automation.get('payment_control_days', 3))
@@ -253,7 +283,8 @@ def solvency_report(check):
 
 def deadlines(state, oldest_due_on, today):
     items = []
-    if oldest_due_on:
+    # After a court act the writ term replaces limitation.
+    if oldest_due_on and stage_of(state['status']) in (PRETRIAL, COURT) and not state.get('has_court_act'):
         limit = add_years(date.fromisoformat(oldest_due_on), LIMITATION_YEARS)
         items.append(dict(key='limitation', label='Срок исковой давности', on=str(limit), days_left=(limit - today).days))
     if state.get('claim_sent_on') and state['status'] == 'claim_sent':
@@ -262,10 +293,63 @@ def deadlines(state, oldest_due_on, today):
     if state['status'] == 'order_issued' and state.get('act_on'):
         end = date.fromisoformat(state['act_on']) + timedelta(days=ORDER_OBJECTION_DAYS)
         items.append(dict(key='order_objection', label='Срок возражений на приказ', on=str(end), days_left=(end - today).days))
-    if stage_of(state['status']) == ENFORCEMENT and state.get('writ_on'):
-        end = add_years(date.fromisoformat(state['writ_on']), WRIT_YEARS)
-        items.append(dict(key='writ', label='Срок предъявления исполнительного листа', on=str(end), days_left=(end - today).days))
+    if stage_of(state['status']) == ENFORCEMENT:
+        items += enforcement_deadlines(state, today)
     return items
+
+
+def add_months(day, months):
+    month = day.month - 1 + months
+    year, month = day.year + month // 12, month % 12 + 1
+    for last in (31, 30, 29, 28):
+        try:
+            return day.replace(year=year, month=month, day=min(day.day, last))
+        except ValueError:
+            continue
+
+
+def enforcement_deadlines(state, today):
+    """Writ term and follow-ups. 229-FZ art. 21-22: three years from the court act's entry
+    into force; presenting the writ interrupts the term and a return starts it anew."""
+    details = state.get('details_json')
+    details = json.loads(details) if isinstance(details, str) else (details or {})
+    status, items = state['status'], []
+
+    def item(key, label, on):
+        items.append(dict(key=key, label=label, on=str(on), days_left=(on - today).days))
+    presented = details.get('presented_on')
+    if status in ('sent_bank', 'sent_fssp', 'ip_opened'):
+        if status == 'sent_fssp' and presented:
+            item('fssp_opening', 'Проверить, возбуждено ли производство', date.fromisoformat(presented) + timedelta(days=FSSP_OPENING_DAYS))
+        last = max(filter(None, (presented, details.get('last_writ_payment_on'))), default=None)
+        if last:
+            item('no_money', 'Нет денег по листу два месяца', date.fromisoformat(last) + timedelta(days=NO_MONEY_DAYS))
+        return items  # The writ is being enforced: its term is interrupted.
+    base = details.get('writ_returned_on') or details.get('in_force_on') or state.get('writ_on')
+    if base:
+        item('writ', 'Срок предъявления исполнительного листа', add_years(date.fromisoformat(base), WRIT_YEARS))
+    if status == 'ip_ended' and details.get('writ_returned_on'):
+        item('repeat_fssp', 'Повторно в ФССП, если производство окончено из-за отсутствия имущества', add_months(date.fromisoformat(details['writ_returned_on']), REPEAT_AFTER_MONTHS))
+    return items
+
+
+FOLLOW_UP = {
+    'fssp_opening': ('fssp_status', 'Прошло 10 дней, а о возбуждении производства ничего не известно. Сформируйте запрос о ходе производства; если пристав молчит — жалобу старшему приставу.'),
+    'no_money': ('fssp_arrest', 'Два месяца нет денег по листу. Сформируйте ходатайство об аресте счетов и имущества и запрос о ходе производства.'),
+}
+
+
+def follow_up(state, today):
+    """A reminder with a ready document once an enforcement follow-up date has passed."""
+    if stage_of(state['status']) != ENFORCEMENT:
+        return None
+    for deadline in enforcement_deadlines(state, today):
+        if deadline['key'] in FOLLOW_UP and deadline['days_left'] <= 0:
+            document, reason = FOLLOW_UP[deadline['key']]
+            if deadline['key'] == 'no_money' and state['status'] == 'sent_bank':
+                document, reason = 'bank_recall', 'Два месяца банк ничего не списал. Отзовите лист из банка и предъявите его в ФССП.'
+            return dict(action=None, label=None, urgency='today', reason=reason, document=document)
+    return None
 
 
 STEPS = {
@@ -279,14 +363,15 @@ STEPS = {
 }
 _ORDER = {PRETRIAL: ('new', 'reminders', 'promise', 'promise_broken', 'dispute', 'claim_ready', 'claim_sent', 'ready_for_court'),
           COURT: ('court_prep', 'lawsuit_prep', 'duty_pending', 'duty_paid', 'lawyer_review', 'ready_to_file', 'filed', 'without_motion', 'hearing', 'order_issued', 'decision', 'in_force'),
-          ENFORCEMENT: ('writ_requested', 'writ_received', 'sent_bank', 'sent_fssp', 'no_assets', 'bankruptcy_intent')}
+          ENFORCEMENT: ('writ_requested', 'writ_received', 'writ_recalled', 'bank_returned', 'sent_bank', 'sent_fssp', 'ip_opened', 'ip_ended', 'no_assets', 'bankruptcy_intent')}
 _POSITION = {
     'new': 0, 'reminders': 1, 'promise': 1, 'promise_broken': 1, 'dispute': 1, 'claim_ready': 2, 'claim_sent': 3, 'ready_for_court': 4,
     'court_prep': 0, 'lawsuit_prep': 0, 'duty_pending': 1, 'duty_paid': 2, 'lawyer_review': 3, 'ready_to_file': 4,
     'filed': 5, 'without_motion': 5, 'hearing': 5, 'order_issued': 6, 'decision': 6, 'in_force': 6,
-    'writ_requested': 0, 'writ_received': 1, 'sent_bank': 2, 'sent_fssp': 2, 'no_assets': 2, 'bankruptcy_intent': 2,
+    'writ_requested': 0, 'writ_received': 1, 'writ_recalled': 1, 'bank_returned': 1, 'ip_ended': 1,
+    'sent_bank': 2, 'sent_fssp': 2, 'ip_opened': 2, 'no_assets': 2, 'bankruptcy_intent': 2,
 }
-_ATTENTION = frozenset(('promise_broken', 'dispute', 'without_motion', 'no_assets'))
+_ATTENTION = frozenset(('promise_broken', 'dispute', 'without_motion', 'no_assets', 'bank_returned', 'ip_ended'))
 
 
 def steps(status):
@@ -359,17 +444,23 @@ _NEXT = {
     'in_force': ('to_enforcement', 'Решение вступило в силу: запросите исполнительный лист.', 'today'),
     'writ_requested': ('writ_received', 'Внесите номер листа, когда суд его выдаст.', 'later'),
     'writ_received': ('send_bank', 'Сначала банк должника: так деньги приходят быстрее, чем через ФССП.', 'today'),
-    'sent_bank': (None, 'Контролируем поступления по выписке.', 'later'),
-    'sent_fssp': (None, 'Контролируем исполнительное производство и поступления.', 'later'),
+    'sent_bank': (None, 'Ждём списания. Деньги по листу внесите как «Поступление по листу».', 'later'),
+    'sent_fssp': ('ip_opened', 'Когда придёт постановление о возбуждении, внесите номер производства.', 'later'),
+    'writ_recalled': ('send_fssp', 'Лист вернулся из банка: предъявите его в ФССП или в другой банк.', 'today'),
+    'bank_returned': ('send_fssp', 'Банк вернул лист: проверьте причину и предъявите его в ФССП или в другой банк.', 'today'),
+    'ip_opened': (None, 'Производство идёт. Деньги от пристава внесите как «Поступление по листу».', 'later'),
+    'ip_ended': ('send_bank', 'Лист вернулся от пристава. Узнали о счёте должника — предъявите в банк. Если окончено из-за отсутствия имущества, повторно в ФССП можно через 6 месяцев.', 'soon'),
     'no_assets': ('bankruptcy_intent', 'Денег нет: оцените банкротство или списание долга.', 'soon'),
     'bankruptcy_intent': (None, 'Заявление о банкротстве можно подать через 15 дней после публикации на Федресурсе.', 'later'),
 }
 
 
-def next_step(status, *, evidence, route=None, copy_sent=True, paid_in_court=False, award_left=None):
+def next_step(status, *, evidence, route=None, copy_sent=True, paid_in_court=False, award_left=None, reminder=None):
     if award_left:
         return dict(action='settle', label=ACTION_LABELS.get('settle'), urgency='soon',
-                    reason=f'Счета оплачены, по судебному акту ещё {award_left} ₽: проценты и пошлина. Если должник заплатил и их, нажмите «Закрыть по соглашению».')
+                    reason=f'Счета оплачены, по судебному акту ещё {award_left} ₽: проценты и пошлина. Когда деньги придут, внесите «Поступление по листу» — дело закроется само. Если договорились иначе, нажмите «Закрыть по соглашению».')
+    if reminder:
+        return reminder
     if paid_in_court:
         return dict(action=None, label=None, urgency='today',
                     reason='Должник оплатил после подачи в суд. Подайте отказ от иска или уточните требования; госпошлину можно взыскать с должника (ст. 110 АПК РФ).')

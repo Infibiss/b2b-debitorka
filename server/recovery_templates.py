@@ -65,24 +65,24 @@ DEFAULTS = {
                          body="""По делу № {{case_number}} судебный акт вступил в законную силу {{act_on}}.
 
 Прошу выдать исполнительный лист о взыскании с {{debtor.name}} в пользу {{creditor.name}} присуждённой суммы."""),
-    'bank_application': dict(stage='enforcement', title='Заявление в банк должника', heading='ЗАЯВЛЕНИЕ\nо принудительном списании денежных средств', address="В банк: {{bank.name}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
+    'bank_application': dict(stage='enforcement', title='Заявление в банк должника', heading='ЗАЯВЛЕНИЕ\nо принудительном списании денежных средств', address="В банк: {{bank.recipient}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
                              body="""На основании статьи 8 Федерального закона № 229-ФЗ «Об исполнительном производстве» предъявляю исполнительный документ № {{writ_number}} от {{writ_on}} по делу № {{case_number}}.
 
 Прошу списать со счетов Должника {{enforcement_amount}} руб. и перечислить по реквизитам:
 {{creditor.bank_details}}
 
 Приложения: оригинал исполнительного документа, доверенность."""),
-    'fssp_application': dict(stage='enforcement', title='Заявление в ФССП', heading='ЗАЯВЛЕНИЕ\nо возбуждении исполнительного производства', address="В отделение судебных приставов по адресу Должника\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
+    'fssp_application': dict(stage='enforcement', title='Заявление в ФССП', heading='ЗАЯВЛЕНИЕ\nо возбуждении исполнительного производства', address="{{fssp.recipient}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
                              body="""Предъявляю к исполнению исполнительный документ № {{writ_number}} от {{writ_on}} по делу № {{case_number}}. Сумма к взысканию: {{enforcement_amount}} руб.
 
 Прошу возбудить исполнительное производство, запросить сведения о счетах и имуществе Должника, наложить арест на денежные средства и перечислять взысканное по реквизитам:
 {{creditor.bank_details}}"""),
-    'fns_request': dict(stage='enforcement', title='Запрос в ФНС о счетах должника', heading='ЗАЯВЛЕНИЕ\nо предоставлении сведений о счетах должника', address="В Федеральную налоговую службу\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
+    'fns_request': dict(stage='enforcement', title='Запрос в ФНС о счетах должника', heading='ЗАЯВЛЕНИЕ\nо предоставлении сведений о счетах должника', address="{{fns.recipient}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR,
                         body="""На основании части 8 статьи 69 Федерального закона № 229-ФЗ прошу сообщить сведения о банковских счетах {{debtor.name}}, ИНН {{debtor.inn}}.
 
 Исполнительный документ № {{writ_number}} от {{writ_on}} прилагается."""),
-    'bailiff_complaint': dict(stage='enforcement', title='Жалоба на бездействие пристава', heading='ЖАЛОБА\nна бездействие судебного пристава-исполнителя', address="Старшему судебному приставу\n\nЗаявитель: " + _CREDITOR,
-                              body="""В рамках исполнения документа № {{writ_number}} от {{writ_on}} в отношении {{debtor.name}} необходимые действия не совершаются, денежные средства не поступают.
+    'bailiff_complaint': dict(stage='enforcement', title='Жалоба на бездействие пристава', heading='ЖАЛОБА\nна бездействие судебного пристава-исполнителя', address="Старшему судебному приставу\n{{fssp.recipient}}\n\nЗаявитель: " + _CREDITOR,
+                              body="""В рамках исполнения документа № {{writ_number}} от {{writ_on}} в отношении {{debtor.name}} необходимые действия не совершаются, денежные средства не поступают. {{ip_reference}}
 
 Прошу признать бездействие незаконным и обязать принять меры принудительного исполнения."""),
     'fedresurs_notice': dict(stage='enforcement', title='Текст намерения о банкротстве', heading='УВЕДОМЛЕНИЕ\nо намерении обратиться с заявлением о банкротстве', address="Для публикации на Федресурсе",
@@ -91,7 +91,8 @@ DEFAULTS = {
 Основание: судебный акт по делу № {{case_number}}, вступивший в силу {{act_on}}. Размер требования: {{enforcement_amount}} руб."""),
 }
 _APPLICANT = "В {{court.name}}\nАдрес: {{court.address}}\n\nЗаявитель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR + "\n\nДело № {{case_number}}"
-_FSSP = "В отделение судебных приставов\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR
+_FSSP = "{{fssp.recipient}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR
+_BANK = "В банк: {{bank.recipient}}\n\nВзыскатель: " + _CREDITOR + "\n\nДолжник: " + _DEBTOR
 
 
 def _court(title, heading, body):
@@ -173,7 +174,16 @@ DEFAULTS.update({
     'fssp_repeat': _fssp('Повторное предъявление', 'ЗАЯВЛЕНИЕ\nо повторном предъявлении исполнительного документа', """На основании части 4 статьи 46 Федерального закона № 229-ФЗ повторно предъявляю исполнительный документ № {{writ_number}} от {{writ_on}}. Сумма к взысканию: {{enforcement_amount}} руб."""),
     'fssp_paid': _fssp('Сообщение о погашении долга', 'ЗАЯВЛЕНИЕ\nо погашении задолженности', """Сообщаю, что задолженность {{debtor.name}} по документу № {{writ_number}} от {{writ_on}} погашена. Текущий остаток: {{enforcement_amount}} руб."""),
     'fssp_cancel_end': _fssp('Отмена окончания производства', 'ЖАЛОБА\nна постановление об окончании исполнительного производства', """Постановление об окончании исполнительного производства по документу № {{writ_number}} от {{writ_on}} вынесено при неполном исполнении: остаток долга {{enforcement_amount}} руб. На основании статьи 123 Федерального закона № 229-ФЗ прошу его отменить и возобновить производство."""),
+    'bank_recall': dict(stage='enforcement', title='Отзыв листа из банка', heading='ЗАЯВЛЕНИЕ\nоб отзыве исполнительного документа', address=_BANK,
+                        body="""Прошу прекратить исполнение и вернуть Взыскателю оригинал исполнительного документа № {{writ_number}} от {{writ_on}} по делу № {{case_number}}, предъявленного к исполнению в отношении {{debtor.name}}, ИНН {{debtor.inn}}.
+
+Прошу сообщить суммы, списанные по документу на дату возврата.
+
+Приложение: доверенность."""),
 })
+# The bailiffs find their case faster by its number: added where proceedings already exist.
+for _kind in ('fssp_status', 'fssp_arrest', 'fssp_property_search', 'fssp_debtor_info', 'fssp_recall', 'fssp_paid', 'fssp_cancel_end'):
+    DEFAULTS[_kind]['body'] += '\n\n{{ip_reference}}'
 KINDS = tuple(DEFAULTS)
 VARIABLES = {
     'creditor.name': 'Полное наименование вашей компании', 'creditor.inn': 'Ваш ИНН', 'creditor.ogrn': 'Ваш ОГРН или ОГРНИП',
@@ -187,13 +197,18 @@ VARIABLES = {
     'order_duty': 'Пошлина, уплаченная за отменённый приказ', 'decision_on': 'Дата решения суда', 'cedent': 'Первоначальный кредитор (цессия)',
     'copy_reference': 'Трек-номер отправки копии иска',
     'award_total': 'Присуждено судом: долг, проценты и пошлина', 'enforcement_amount': 'К взысканию сейчас: непогашенная часть присуждённого',
-    'balance_words': 'Остаток прописью', 'claim_total_words': 'Цена требования прописью', 'pay_by': 'Оплатить до (сегодня + дней на ответ)',
+    'fssp.recipient': 'Отделение ФССП: название и адрес (или «по адресу должника»)', 'fssp.office': 'Отделение ФССП', 'fssp.address': 'Адрес отделения ФССП',
+    'ip_number': 'Номер исполнительного производства', 'ip_on': 'Дата возбуждения производства', 'bailiff': 'Судебный пристав-исполнитель',
+    'ip_reference': 'Абзац о производстве: номер, дата, пристав',
+    'bank.recipient': 'Банк должника с БИК и адресом', 'bank.bik': 'БИК банка должника', 'bank.address': 'Адрес банка должника', 'bank.account': 'Счёт должника',
+    'fns.recipient': 'Налоговая инспекция должника (или «ФНС»)', 'in_force_on': 'Дата вступления судебного акта в силу',
+    'award_recovered': 'Взыскано по судебному акту', 'balance_words': 'Остаток прописью', 'claim_total_words': 'Цена требования прописью', 'pay_by': 'Оплатить до (сегодня + дней на ответ)',
 }
 _TOKEN = re.compile(r'\{\{\s*([a-z_.]+)\s*\}\}')
 
 
 # Interest is left out when official rates are unavailable; the claim must still be issued.
-OPTIONAL_VARIABLES = {'interest_text', 'calculation', 'contact_person', 'cedent'}
+OPTIONAL_VARIABLES = {'interest_text', 'calculation', 'contact_person', 'cedent', 'ip_reference'}
 
 
 def missing_variables(template, values):

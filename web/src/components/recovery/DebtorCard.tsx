@@ -6,6 +6,7 @@ import { api, dateText, money, patch, post, today, toKopeks } from '../../api';
 import { t } from '../../i18n';
 import { ConversationPanel, EvidencePanel } from './DebtorExtras';
 import { RegisterPanel } from './RegisterPanel';
+import { WritMoney } from './WritMoney';
 import { stageNames } from './RecoveryHome';
 import type { DebtorDetail, FinancingOffer, Meta, Notify } from './types';
 
@@ -35,12 +36,39 @@ const fieldLabels: Record<string, string> = {
   filed_on: t('Дата подачи'),
   act_on: t('Дата документа'),
   route: t('Маршрут'),
+  writ_on: t('Дата выдачи листа'),
+  award_amount: t('Присуждено всего, ₽'),
+  court_name: t('Суд, выдавший лист'),
 };
+// The same field means different things in different steps.
+const actionFieldLabels: Record<string, Record<string, string>> = {
+  writ_in_hand: {
+    reference: t('Серия и номер листа или номер приказа'),
+    act_on: t('Дата вступления акта в силу'),
+  },
+  writ_received: { reference: t('Серия и номер листа'), act_on: t('Дата выдачи листа') },
+  recall_bank: { act_on: t('Дата, когда лист вернулся') },
+  bank_returned: { act_on: t('Дата возврата листа'), note: t('Причина возврата') },
+  ip_opened: { reference: t('Номер исполнительного производства'), act_on: t('Дата возбуждения') },
+  ip_ended: { act_on: t('Дата окончания'), note: t('Основание окончания') },
+  in_force: { act_on: t('Дата вступления в силу') },
+};
+const actionHints: Record<string, string> = {
+  writ_in_hand: t(
+    'Для долга, по которому суд уже прошёл: претензия и пошлина не нужны. Сумма — всё, что присудил суд: долг, проценты, неустойка и пошлина.'
+  ),
+  recall_bank: t(
+    'Отметьте, когда оригинал листа вернулся из банка: срок предъявления начнётся заново.'
+  ),
+  ip_ended: t('Лист вернулся от пристава: срок предъявления начнётся заново с этой даты.'),
+};
+const optionalFields: Record<string, string[]> = { writ_in_hand: ['court_name'] };
 const routeNames: Record<string, string> = {
   court_order: t('Судебный приказ'),
   statement_of_claim: t('Исковое заявление'),
 };
-const dateFields = new Set(['promise_date', 'sent_on', 'filed_on', 'act_on']);
+const dateFields = new Set(['promise_date', 'sent_on', 'filed_on', 'act_on', 'writ_on']);
+const moneyFields = new Set(['award_amount']);
 
 function ActionForm({
   action,
@@ -56,9 +84,11 @@ function ActionForm({
   onSubmit: (values: Record<string, string>) => Promise<void>;
 }) {
   const required = meta.actions[action].required;
+  const optional = optionalFields[action] ?? [];
+  const label = (key: string) => actionFieldLabels[action]?.[key] ?? fieldLabels[key] ?? key;
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      required.map((key) => [
+      [...required, ...optional].map((key) => [
         key,
         key === 'route' ? defaultRoute : dateFields.has(key) ? today() : '',
       ])
@@ -77,9 +107,10 @@ function ActionForm({
   return (
     <form className="rc-action-form" onSubmit={(e) => void submit(e)}>
       <h3>{t(meta.action_labels[action])}</h3>
-      {required.map((key) => (
+      {actionHints[action] && <p className="rc-muted">{actionHints[action]}</p>}
+      {[...required, ...optional].map((key) => (
         <label key={key}>
-          {fieldLabels[key] ?? key}
+          {label(key)}
           {key === 'route' ? (
             <select
               value={values[key]}
@@ -93,7 +124,8 @@ function ActionForm({
             </select>
           ) : (
             <input
-              required
+              required={!optional.includes(key)}
+              inputMode={moneyFields.has(key) ? 'decimal' : undefined}
               type={dateFields.has(key) ? 'date' : 'text'}
               value={values[key]}
               onChange={(e) => setValues({ ...values, [key]: e.target.value })}
@@ -122,7 +154,7 @@ function DetailsForm({
   notify: Notify;
   onSaved: () => void;
 }) {
-  const initial = {
+  const empty = {
     legal_address: '',
     ogrn: '',
     contract: '',
@@ -133,7 +165,20 @@ function DetailsForm({
     contact_person: '',
     phone: '',
     cedent: '',
-    ...debtor.details,
+    bank_bik: '',
+    bank_address: '',
+    bank_account: '',
+    fssp_office: '',
+    fssp_address: '',
+    bailiff: '',
+    ip_number: '',
+    fns_office: '',
+  };
+  // Only the editable fields go back: court facts and the award stay on the server.
+  const initial = {
+    ...(Object.fromEntries(
+      Object.keys(empty).map((key) => [key, String(debtor.details[key] ?? '')])
+    ) as typeof empty),
     custom_status: debtor.custom_status,
   };
   const [form, setForm] = useState(initial);
@@ -173,6 +218,17 @@ function DetailsForm({
     ['cedent', t('Первоначальный кредитор (при цессии)')],
     ['custom_status', t('Мой статус')],
   ];
+  const enforcementRows: [keyof typeof form, string][] = [
+    ['bank_bik', t('БИК банка должника')],
+    ['bank_address', t('Адрес банка')],
+    ['bank_account', t('Счёт должника, 20 цифр')],
+    ['fssp_office', t('Отделение приставов')],
+    ['fssp_address', t('Адрес отделения')],
+    ['ip_number', t('Номер исполнительного производства')],
+    ['bailiff', t('Судебный пристав-исполнитель')],
+    ['fns_office', t('Налоговая инспекция должника')],
+  ];
+  const showEnforcement = debtor.stage === 'enforcement' || Boolean(debtor.award);
   return (
     <form
       className="rc-details"
@@ -205,6 +261,21 @@ function DetailsForm({
           />
         </label>
       ))}
+      {showEnforcement && (
+        <>
+          <h3 className="rc-span">{t('Кому направлять документы по листу')}</h3>
+          {enforcementRows.map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                value={form[key] ?? ''}
+                inputMode={['bank_bik', 'bank_account'].includes(key) ? 'numeric' : undefined}
+                onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+              />
+            </label>
+          ))}
+        </>
+      )}
       <button className="button button-outline">{t('Сохранить')}</button>
     </form>
   );
@@ -390,7 +461,11 @@ export function DebtorCard({
     if (mutating) return;
     setMutating(true);
     try {
-      const body = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
+      const body = Object.fromEntries(
+        Object.entries(values)
+          .filter(([, value]) => value !== '')
+          .map(([key, value]) => [key, moneyFields.has(key) ? toKopeks(value) : value])
+      );
       const result = await post<{ reminders_active?: boolean }>(
         `/recovery/debtors/${id}/actions${caseQuery(debtor)}`,
         {
@@ -421,6 +496,8 @@ export function DebtorCard({
   const closing = debtor.actions.filter((action) =>
     ['settle', 'write_off', 'withdraw'].includes(action)
   );
+  // After a court act the court checklist and route estimate no longer apply.
+  const beforeCourtAct = !debtor.award && ['pretrial', 'court'].includes(debtor.stage);
   const canRun = (action: string) => isManager || !meta.actions[action].manager_only;
   const kinds = [
     ...Object.entries(meta.document_kinds).filter(([, kind]) => kind.stage === debtor.stage),
@@ -447,6 +524,9 @@ export function DebtorCard({
         <div className="rc-amount">
           <strong>{money(debtor.balance)}</strong>
           <small>{t('{0} дн. просрочки', [debtor.days_overdue])}</small>
+          {debtor.award && debtor.award.left !== debtor.balance && (
+            <small>{t('По судебному акту осталось {0}', [money(debtor.award.left)])}</small>
+          )}
         </div>
       </header>
 
@@ -482,6 +562,25 @@ export function DebtorCard({
             <small>{t('Следующий шаг')}</small>
             <p>{t(debtor.next_step.reason)}</p>
           </div>
+          {debtor.next_step.document && meta.document_kinds[debtor.next_step.document] && (
+            <button
+              className="button button-dark"
+              disabled={mutating}
+              onClick={() =>
+                post(`/recovery/debtors/${id}/documents${caseQuery(debtor)}`, {
+                  kind: debtor.next_step!.document,
+                })
+                  .then(() => load())
+                  .then(() => {
+                    setTab('documents');
+                    notify(t('Документ готов: скачайте его во вкладке «Документы»'));
+                  })
+                  .catch((error) => notify(error.message, true))
+              }
+            >
+              {t('Сформировать: {0}', [t(meta.document_kinds[debtor.next_step.document].title)])}
+            </button>
+          )}
           {primary &&
             (canRun(primary) ? (
               <button
@@ -525,23 +624,36 @@ export function DebtorCard({
 
       {tab === 'overview' && !debtor.read_only && !debtor.legacy_review_required && (
         <div className="rc-columns">
-          <section className="rc-card">
-            <h2>{t('Готовность к суду: {0}%', [debtor.evidence.score])}</h2>
-            <ul className="rc-evidence">
-              {debtor.evidence.items.map((item) => (
-                <li key={item.key} className={item.present ? 'is-done' : ''}>
-                  <span className="rc-setup-mark">{item.present && <Check size={14} />}</span>
-                  <div>
-                    <strong>
-                      {t(item.label)}
-                      {!item.required && <em> · {t('желательно')}</em>}
-                    </strong>
-                    {!item.present && <small>{t(item.hint)}</small>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {debtor.award && (
+            <WritMoney
+              debtor={debtor}
+              isManager={isManager}
+              notify={notify}
+              onSaved={() => {
+                void load();
+                onChanged();
+              }}
+            />
+          )}
+          {beforeCourtAct && (
+            <section className="rc-card">
+              <h2>{t('Готовность к суду: {0}%', [debtor.evidence.score])}</h2>
+              <ul className="rc-evidence">
+                {debtor.evidence.items.map((item) => (
+                  <li key={item.key} className={item.present ? 'is-done' : ''}>
+                    <span className="rc-setup-mark">{item.present && <Check size={14} />}</span>
+                    <div>
+                      <strong>
+                        {t(item.label)}
+                        {!item.required && <em> · {t('желательно')}</em>}
+                      </strong>
+                      {!item.present && <small>{t(item.hint)}</small>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="rc-card">
             <h2>{t('Оценка дела')}</h2>
             <dl className="rc-facts">
@@ -549,11 +661,13 @@ export function DebtorCard({
                 <dt>{t('Должник')}</dt>
                 <dd>{t(debtor.solvency.label)}</dd>
               </div>
-              <div>
-                <dt>{t('Рекомендуемый маршрут')}</dt>
-                <dd>{routeNames[debtor.recommendation.route]}</dd>
-              </div>
-              {debtor.economics && (
+              {beforeCourtAct && (
+                <div>
+                  <dt>{t('Рекомендуемый маршрут')}</dt>
+                  <dd>{routeNames[debtor.recommendation.route]}</dd>
+                </div>
+              )}
+              {beforeCourtAct && debtor.economics && (
                 <>
                   <div>
                     <dt>{t('Госпошлина')}</dt>
@@ -582,7 +696,7 @@ export function DebtorCard({
                 </div>
               ))}
             </dl>
-            <p className="rc-muted">{t(debtor.recommendation.reason)}</p>
+            {beforeCourtAct && <p className="rc-muted">{t(debtor.recommendation.reason)}</p>}
             {debtor.inn && (
               <button
                 className="button button-outline"
