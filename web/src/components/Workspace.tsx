@@ -323,6 +323,23 @@ export function Workspace() {
                 </button>
               </p>
             )}
+            {session.user.demo_until && (
+              <p className="viewer-note demo-note" role="note">
+                {t(
+                  'Демо-кабинет: компании и суммы вымышленные, письма никому не уходят. Пробуйте всё: формируйте документы, двигайте дела, выгружайте отчёты.'
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void post('/auth/logout')
+                      .catch(() => undefined)
+                      .finally(() => (location.href = '/start'))
+                  }
+                >
+                  {t('Создать свой кабинет')}
+                </button>
+              </p>
+            )}
             {session.user.role === 'viewer' && (
               <p className="viewer-note" role="note">
                 {t('Режим просмотра: вы видите дела, документы и отчёты, но ничего не меняете.')}

@@ -135,8 +135,8 @@ class GuardMiddleware:
             original_receive = receive
         if path.startswith("/api/"):
             ip = (scope.get("client") or ("unknown",))[0]
-            group = "commercial" if path == "/api/commercial/requests" else "auth" if path in ("/api/auth/login", "/api/auth/register", "/api/auth/recovery", "/api/auth/reset-password", "/api/auth/confirm-email", "/api/auth/confirm-email/send", "/api/auth/password", "/api/workflow/invitations/accept") else "api"
-            limit = 15 if group in ("auth", "commercial") else 300
+            group = "demo" if path == "/api/demo" else "commercial" if path == "/api/commercial/requests" else "auth" if path in ("/api/auth/login", "/api/auth/register", "/api/auth/recovery", "/api/auth/reset-password", "/api/auth/confirm-email", "/api/auth/confirm-email/send", "/api/auth/password", "/api/workflow/invitations/accept") else "api"
+            limit = 5 if group == "demo" else 15 if group in ("auth", "commercial") else 300
             key, clock = (ip, group), time.monotonic()
             with self.lock:
                 # Remove stale keys as well as individual timestamps to bound memory.
@@ -244,6 +244,9 @@ def create_session(connection, user, config, status=200):
     public['role'] = membership_role(connection, user)
     public['email_confirmed'] = email_confirmed(connection, user["id"], user["email"])
     public['confirmation_available'] = recovery_configured() and bool(config.app_url)
+    from .demo import until as demo_until
+    tenant_id = dict(user).get('tenant_id')
+    public['demo_until'] = demo_until(connection, tenant_id) if tenant_id else None
     response = JSONResponse({"user": public, "csrf_token": csrf}, status)
     response.set_cookie(COOKIE_NAME, token, max_age=7 * 86400, httponly=True, secure=config.secure_cookies, samesite="lax", path="/")
     return response
@@ -276,9 +279,13 @@ def get_user(request: Request):
     from .workflow import membership_role
     with database(request.app.state.config) as connection:
         role = membership_role(connection, user)
+        from .demo import REFUSAL, refused
+        demo_refused = refused(connection, user['tenant_id'], request.method, request.url.path)
     # Set before any refusal below, so refused attempts are journaled too.
     request.state.audit_user = dict(id=user['id'], tenant_id=user['tenant_id'], name=user['name'], email=user['email'])
     path = request.url.path
+    if demo_refused:
+        problem(403, REFUSAL)
     if (role == 'viewer' and request.method not in ('GET', 'HEAD', 'OPTIONS') and path not in VIEWER_WRITES
             and not (path.startswith('/api/organizations/') and path.endswith('/switch'))):
         problem(403, 'Наблюдатель может только смотреть. Изменения вносят руководитель и бухгалтер')
@@ -468,10 +475,12 @@ def create_app():
         return recovery_configured() and bool(config.app_url)
 
     def public_user(user):
+        from .demo import until as demo_until
         with database(config) as connection:
             confirmed = email_confirmed(connection, user["id"], user["email"])
+            demo = demo_until(connection, user["tenant_id"])
         return {key: user[key] for key in ("id", "name", "company", "email", "role")} | {
-            "email_confirmed": confirmed, "confirmation_available": recovery_configured() and bool(config.app_url)}
+            "email_confirmed": confirmed, "confirmation_available": recovery_configured() and bool(config.app_url), "demo_until": demo}
 
     @application.post("/api/auth/logout")
     def logout(request: Request, user=Depends(get_user)):
@@ -768,7 +777,7 @@ def create_app():
                           invoice_row=invoice_row, invoice_view=invoice_view, identifier=identifier,
                           now=now, problem=problem, settings_view=settings_view, contactable=contactable)
     application.include_router(finance.create_router(ctx))
-    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "audit", "org_documents"):
+    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "audit", "org_documents", "demo"):
         try:
             module = importlib.import_module("server." + module_name)
         except ModuleNotFoundError as error:

@@ -27,6 +27,7 @@ ACTIONS = (
     ('POST', r'/api/auth/logout', 'Выход'),
     ('POST', r'/api/recovery/report\.(csv|xlsx)', 'Выгрузка отчёта'),
     ('POST', r'/api/recovery/documents/zip', 'Скачаны документы архивом'),
+    ('DELETE', r'/api/workflow/invitations/[^/]+', 'Отозвано приглашение'),
     ('POST', r'/api/auth/password', 'Смена пароля'),
     ('POST', r'/api/auth/confirm-email/send', 'Запрошено письмо для подтверждения почты'),
     ('POST', r'/api/invoices/import', 'Загрузка реестра'),

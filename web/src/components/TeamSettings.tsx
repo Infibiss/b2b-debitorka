@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { api, dateText, post } from '../api';
+import { api, dateText, del, post } from '../api';
 import './workflow.css';
 
 type Role = 'manager' | 'accountant' | 'viewer';
@@ -87,6 +87,22 @@ export function TeamSettings({ notify }: { notify: Notify }) {
       form.reset();
       await reload();
       notify(t('Приглашение создано. Передайте ссылку сотруднику.'));
+    } catch (e) {
+      setError(failure(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function revoke(id: string, email: string) {
+    if (!window.confirm(t('Отозвать приглашение для {0}? Ссылка перестанет работать.', [email])))
+      return;
+    setBusy(true);
+    setError('');
+    try {
+      await del(`/workflow/invitations/${encodeURIComponent(id)}`);
+      setInviteLink('');
+      await reload();
+      notify(t('Приглашение отозвано'));
     } catch (e) {
       setError(failure(e));
     } finally {
@@ -207,6 +223,15 @@ export function TeamSettings({ notify }: { notify: Notify }) {
                       ? t('Истекло')
                       : t('До {0}', [dateText(invitation.expires_at)])}
                   </small>
+                  {team.role === 'manager' && (
+                    <button
+                      type="button"
+                      className="wf-text-button"
+                      onClick={() => void revoke(invitation.id, invitation.email)}
+                    >
+                      {t('Отозвать')}
+                    </button>
+                  )}
                 </div>
               ))}
           </div>

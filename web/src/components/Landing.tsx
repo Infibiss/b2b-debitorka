@@ -233,6 +233,25 @@ function ContactModal() {
   );
 }
 
+/** A temporary workspace with fictional debtors; nothing leaves the service from it. */
+export async function openDemo() {
+  try {
+    const response = await fetch('/api/demo', { method: 'POST', credentials: 'same-origin' });
+    if (response.ok) {
+      location.href = '/app';
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    alert(
+      typeof data.detail === 'string'
+        ? data.detail
+        : t('Не удалось открыть демо. Попробуйте ещё раз.')
+    );
+  } catch {
+    alert(t('Не удалось открыть демо. Проверьте подключение к интернету.'));
+  }
+}
+
 function Menu({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     lockScroll(true);
@@ -275,6 +294,13 @@ function Menu({ onClose }: { onClose: () => void }) {
         >
           {t('Заказать демонстрацию')}
         </Pill>
+        <button
+          type="button"
+          className="site-menu-login site-menu-demo"
+          onClick={() => void openDemo()}
+        >
+          {t('Демо-кабинет')}
+        </button>
         <a className="site-menu-login" href="/app?mode=login">
           {t('Войти')}
         </a>
@@ -306,6 +332,9 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
           <span>Mandato</span>
         </a>
         <div className="site-actions">
+          <button type="button" className="site-demo" onClick={() => void openDemo()}>
+            {t('Демо-кабинет')}
+          </button>
           <a className="site-login" href="/app?mode=login">
             {t('Войти')}
           </a>

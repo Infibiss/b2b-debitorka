@@ -7,6 +7,7 @@ export type User = {
   role?: 'manager' | 'accountant' | 'viewer';
   email_confirmed?: boolean;
   confirmation_available?: boolean;
+  demo_until?: string | null;
 };
 export type Session = { user: User; csrf_token: string };
 export type Invoice = {

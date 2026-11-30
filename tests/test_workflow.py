@@ -468,3 +468,18 @@ def test_relative_promise_without_trusted_received_time_is_not_retimed(client, m
     detail = client.get('/api/workflow/cases/' + case['id']).json()
     assert detail['exceptions'][0]['kind'] == 'received_time_required'
     assert detail['invoices'][0]['promised_amount'] == 0
+
+
+def test_manager_revokes_a_pending_invitation_and_the_link_stops_working(client):
+    register(client)
+    invited = client.post('/api/workflow/invitations', json={'email': 'wrong@example.ru'}).json()
+    assert client.delete('/api/workflow/invitations/unknown').status_code == 404
+    assert client.delete(f"/api/workflow/invitations/{invited['id']}").json() == {'ok': True}
+    assert client.get('/api/workflow/team').json()['invitations'] == []
+    accept = {'token': invited['token'], 'name': 'Чужой', 'password': 'Correct-horse-24!'}
+    assert client.post('/api/workflow/invitations/accept', json=accept).status_code == 409
+    assert 'Отозвано приглашение' in [row['action'] for row in client.get('/api/audit').json()['items']]
+    # An accepted invitation is a member now: it cannot be revoked, only the role changed.
+    kept = client.post('/api/workflow/invitations', json={'email': 'kept@example.ru'}).json()
+    assert client.post('/api/workflow/invitations/accept', json=accept | {'token': kept['token'], 'name': 'Свой'}).status_code == 201
+    assert client.delete(f"/api/workflow/invitations/{kept['id']}").status_code == 409

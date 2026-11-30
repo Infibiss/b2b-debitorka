@@ -683,6 +683,19 @@ def create_router(ctx):
             c.execute('INSERT INTO workflow_invitations(id,tenant_id,email,token_hash,expires_at,created_by,created_at,role) VALUES(?,?,?,?,?,?,?,?)', (key, user['tenant_id'], data.email, hashlib.sha256(token.encode()).hexdigest(), expires, user['id'], f.timestamp(), data.role))
             return dict(id=key, email=data.email, token=token, expires_at=expires, role=data.role)
 
+    @router.delete('/invitations/{invitation_id}')
+    def revoke(invitation_id: str, user=Depends(ctx.get_user)):
+        """A link handed to the wrong person stops working at once; an accepted invitation is a member now."""
+        with database(ctx.config, write=True) as c:
+            require_manager(c, user)
+            row = c.execute('SELECT accepted_at FROM workflow_invitations WHERE id=? AND tenant_id=?', (invitation_id, user['tenant_id'])).fetchone()
+            if not row:
+                f.fail(404, 'Приглашение не найдено')
+            if row['accepted_at']:
+                f.fail(409, 'Приглашение уже принято: измените роль сотрудника')
+            c.execute('DELETE FROM workflow_invitations WHERE id=? AND tenant_id=? AND accepted_at IS NULL', (invitation_id, user['tenant_id']))
+        return dict(ok=True)
+
     @router.post('/invitations/accept', status_code=201)
     def accept(data: AcceptInput):
         # Invitation possession authorizes only the fixed email/tenant and the
