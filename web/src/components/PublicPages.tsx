@@ -28,12 +28,14 @@ function Page({ title, lead, children }: { title: string; lead: string; children
       </header>
       {children}
       <section className="page-final">
-        <h2>{t('Посмотрите сами')}</h2>
-        <p>
-          {t(
-            'Демо-кабинет открывается без регистрации: семь вымышленных должников на всех этапах. Формируйте документы, двигайте дела, выгружайте отчёты — письма никому не уходят.'
-          )}
-        </p>
+        <div>
+          <h2>{t('Посмотрите сами')}</h2>
+          <p>
+            {t(
+              'Демо-кабинет открывается без регистрации: семь вымышленных должников на всех этапах. Формируйте документы, двигайте дела, выгружайте отчёты — письма никому не уходят.'
+            )}
+          </p>
+        </div>
         <button type="button" className="pill pill-dark" onClick={() => void openDemo()}>
           {t('Открыть демо-кабинет')}
           <ArrowRight aria-hidden="true" />
@@ -43,7 +45,13 @@ function Page({ title, lead, children }: { title: string; lead: string; children
   );
 }
 
-function Shot({ name, alt }: { name: 'debtors' | 'case' | 'portfolio'; alt: string }) {
+function Shot({
+  name,
+  alt,
+}: {
+  name: 'debtors' | 'case' | 'portfolio' | 'pretrial' | 'enforcement';
+  alt: string;
+}) {
   return (
     <figure className="page-shot">
       <picture>
@@ -97,8 +105,8 @@ function Stage({
         <span className="page-eyebrow">{eyebrow}</span>
         <h2>{title}</h2>
         <p>{lead}</p>
-        {shot}
       </div>
+      {shot && <div className="page-stage-shot">{shot}</div>}
       <div className="page-stage-body">
         <div className="page-duty">
           <h3>{t('Делает Mandato')}</h3>
@@ -196,6 +204,14 @@ function Product() {
         eyebrow={t('Шаг 2')}
         title={t('Досудебная работа')}
         lead={t('Письма уходят по вашим правилам, ответы разбирает система.')}
+        shot={
+          <Shot
+            name="pretrial"
+            alt={t(
+              'Карточка должника Mandato: напоминания отправлены, должник обещал оплатить, готовность к суду'
+            )}
+          />
+        }
         system={[
           t('Отправляет напоминания по расписанию с вашим текстом и порогом суммы'),
           t('Выбирает уровень претензии по сумме долга'),
@@ -251,6 +267,12 @@ function Product() {
         eyebrow={t('Шаг 4')}
         title={t('Исполнение')}
         lead={t('Лист получен — дальше банк, налоговая или приставы.')}
+        shot={
+          <Shot
+            name="enforcement"
+            alt={t('Дело Mandato на исполнении: присуждено, взыскано и осталось по судебному акту')}
+          />
+        }
         system={[
           t('Считает срок предъявления листа с учётом времени исполнения'),
           t('Ведёт деньги по листу: присуждено, взыскано, осталось'),

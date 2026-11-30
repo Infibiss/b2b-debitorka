@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, del, money, post, put, toKopeks } from '../../api';
 import { t } from '../../i18n';
 import type { FinancingRequest, Meta, Notify } from './types';
 import { ReportSchedules } from './ReportSchedules';
+import { VariablePicker } from './VariablePicker';
 
 const orgFields: [string, string][] = [
   ['full_name', t('Полное наименование')],
@@ -580,6 +581,7 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
   const [items, setItems] = useState<Template[]>([]);
   const [kind, setKind] = useState('claim');
   const [body, setBody] = useState('');
+  const editor = useRef<HTMLTextAreaElement>(null);
   const load = () =>
     api<{ items: Template[] }>('/recovery/templates')
       .then((result) => {
@@ -610,12 +612,21 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
             </button>
           ))}
         </nav>
-        <section className="rc-card">
-          <textarea
-            rows={18}
+        <section className="rc-card rc-template-editor">
+          <div className="rc-template-text">
+            <textarea
+              ref={editor}
+              rows={18}
+              value={body}
+              aria-label={t('Текст шаблона')}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </div>
+          <VariablePicker
+            variables={meta.variables}
+            target={editor}
             value={body}
-            aria-label={t('Текст шаблона')}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={setBody}
           />
           <div className="rc-action-buttons">
             <button
@@ -637,16 +648,6 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
               </button>
             )}
           </div>
-          <details>
-            <summary>{t('Переменные')}</summary>
-            <ul className="rc-vars">
-              {Object.entries(meta.variables).map(([key, label]) => (
-                <li key={key}>
-                  <code>{`{{${key}}}`}</code> {t(label)}
-                </li>
-              ))}
-            </ul>
-          </details>
         </section>
       </div>
       <CustomTemplates notify={notify} />

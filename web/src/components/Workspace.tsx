@@ -57,6 +57,7 @@ import {
 } from './recovery/RecoverySettings';
 import type { Meta, Stage } from './recovery/types';
 import './recovery/recovery.css';
+import './polish.css';
 type Tab =
   | 'home'
   | 'debtors'

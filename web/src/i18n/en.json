@@ -2477,5 +2477,14 @@
   "Excel, CSV, DOCX, ZIP": "Excel, CSV, DOCX, ZIP",
   "Отчёты, документы в Word и пакет для суда одним архивом.": "Reports, Word documents and the court package in one archive.",
   "Действие": "Action",
-  "Журнал действий": "Action journal"
+  "Журнал действий": "Action journal",
+  "Карточка должника Mandato: напоминания отправлены, должник обещал оплатить, готовность к суду": "Mandato debtor card: reminders sent, the debtor promised to pay, court readiness",
+  "Дело Mandato на исполнении: присуждено, взыскано и осталось по судебному акту": "A Mandato case in enforcement: awarded, recovered and left under the court act",
+  "Мы": "Us",
+  "Долг и суммы": "Debt and amounts",
+  "Даты и претензия": "Dates and claim",
+  "Другое": "Other",
+  "Нажмите, чтобы вставить в текст": "Click to insert into the text",
+  "Найти переменную": "Find a variable",
+  "Ничего не нашлось": "Nothing found"
 }

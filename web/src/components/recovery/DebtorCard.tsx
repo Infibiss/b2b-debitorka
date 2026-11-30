@@ -1,7 +1,7 @@
 import { CaseScope, caseQuery } from './CaseScope';
 import { useRouteField } from '../../navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, Download } from 'lucide-react';
+import { ArrowLeft, Circle, CircleAlert, CircleCheck, CircleDot, Download } from 'lucide-react';
 import { api, dateText, money, patch, post, today, toKopeks } from '../../api';
 import { t } from '../../i18n';
 import { ConversationPanel, EvidencePanel } from './DebtorExtras';
@@ -387,6 +387,13 @@ function FinancingPanel({
   );
 }
 
+function StepIcon({ state }: { state: string }) {
+  if (state === 'done') return <CircleCheck size={18} aria-hidden="true" />;
+  if (state === 'current') return <CircleDot size={18} aria-hidden="true" />;
+  if (state === 'attention') return <CircleAlert size={18} aria-hidden="true" />;
+  return <Circle size={18} aria-hidden="true" />;
+}
+
 export function DebtorCard({
   id,
   meta,
@@ -549,7 +556,7 @@ export function DebtorCard({
         <ol className="rc-steps">
           {debtor.steps.map((step) => (
             <li key={step.key} className={`rc-step-${step.state}`}>
-              <span>{step.state === 'done' && <Check size={12} />}</span>
+              <StepIcon state={step.state} />
               {t(step.label)}
             </li>
           ))}
@@ -641,7 +648,9 @@ export function DebtorCard({
               <ul className="rc-evidence">
                 {debtor.evidence.items.map((item) => (
                   <li key={item.key} className={item.present ? 'is-done' : ''}>
-                    <span className="rc-setup-mark">{item.present && <Check size={14} />}</span>
+                    <span className="rc-setup-mark">
+                      {item.present ? <CircleCheck size={20} /> : <Circle size={20} />}
+                    </span>
                     <div>
                       <strong>
                         {t(item.label)}

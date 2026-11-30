@@ -2,14 +2,14 @@
   font-family: 'Onest Variable', system-ui, sans-serif;
   color: var(--ink-site);
 }
-.page-hero {
+.page .page-hero {
   margin: 12px;
   padding: clamp(48px, 8vw, 112px) clamp(24px, 4vw, 40px);
   border-radius: 28px;
   background: var(--brand-deep);
   color: #fff;
 }
-.page-hero h1 {
+.page .page-hero h1 {
   margin: 0;
   font-size: min(9.2vw, 120px);
   overflow-wrap: anywhere;
@@ -18,14 +18,14 @@
   letter-spacing: -0.02em;
   text-transform: uppercase;
 }
-.page-hero p {
+.page .page-hero p {
   max-width: 640px;
   margin: 24px 0 32px;
   font-size: clamp(17px, 1.5vw, 20px);
   line-height: 1.4;
   color: rgb(255 255 255 / 85%);
 }
-.page-hero-actions {
+.page .page-hero-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -61,26 +61,26 @@
 }
 
 /* sections */
-.page-section {
+.page .page-section {
   margin: 0 clamp(12px, 3vw, 40px);
   padding: clamp(40px, 6vw, 72px) 0;
   border-bottom: 1px solid var(--hairline);
 }
-.page-section-title,
-.page-stage h2,
-.page-role h2,
-.page-group h2,
-.page-final h2 {
+.page .page-section-title,
+.page .page-stage h2,
+.page .page-role h2,
+.page .page-group h2,
+.page .page-final h2 {
   margin: 0;
   font-size: clamp(30px, 3.4vw, 48px);
   font-weight: 500;
   line-height: 1;
   letter-spacing: -0.02em;
 }
-.page-section-title {
+.page .page-section-title {
   margin-bottom: 28px;
 }
-.page-note {
+.page .page-note {
   max-width: 720px;
   margin: 16px 0 0;
   font-size: 15px;
@@ -89,7 +89,7 @@
 }
 
 /* numbered path */
-.page-steps {
+.page .page-steps {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 12px;
@@ -97,7 +97,7 @@
   padding: 0;
   list-style: none;
 }
-.page-steps li {
+.page .page-steps li {
   display: grid;
   align-content: start;
   gap: 8px;
@@ -108,12 +108,12 @@
   line-height: 1.4;
   color: var(--ink-soft);
 }
-.page-steps strong {
+.page .page-steps strong {
   font-size: 19px;
   font-weight: 500;
   color: var(--ink-site);
 }
-.page-step-number {
+.page .page-step-number {
   display: grid;
   width: 32px;
   height: 32px;
@@ -125,7 +125,7 @@
 }
 
 /* product stages */
-.page-stage {
+.page .page-stage {
   display: grid;
   grid-template-columns: 1fr 1.15fr;
   gap: clamp(24px, 4vw, 56px);
@@ -134,7 +134,7 @@
   border-bottom: 1px solid var(--hairline);
   scroll-margin-top: 24px;
 }
-.page-eyebrow {
+.page .page-eyebrow {
   display: block;
   margin-bottom: 12px;
   font-size: 13px;
@@ -142,18 +142,18 @@
   text-transform: uppercase;
   color: var(--brand);
 }
-.page-stage-head p,
-.page-role > div p {
+.page .page-stage-head p,
+.page .page-role > div p {
   max-width: 440px;
   margin: 14px 0 0;
   font-size: 17px;
   line-height: 1.4;
   color: var(--ink-soft);
 }
-.page-shot {
+.page .page-shot {
   margin: 24px 0 0;
 }
-.page-shot img {
+.page .page-shot img {
   display: block;
   width: 100%;
   height: auto;
@@ -161,12 +161,12 @@
   border-radius: 16px;
   background: var(--surface-site);
 }
-.page-stage-body {
+.page .page-stage-body {
   display: grid;
   align-content: start;
   gap: 14px;
 }
-.page-stage h3 {
+.page .page-stage h3 {
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 500;
@@ -174,43 +174,43 @@
   text-transform: uppercase;
   color: var(--ink-soft);
 }
-.page-duty,
-.page-docs {
+.page .page-duty,
+.page .page-docs {
   padding: 20px 22px;
   border-radius: 20px;
   background: var(--surface-site);
 }
-.page-duty ul,
-.page-docs ul {
+.page .page-duty ul,
+.page .page-docs ul {
   display: grid;
   gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.page-duty li {
+.page .page-duty li {
   display: grid;
   grid-template-columns: 20px 1fr;
   gap: 10px;
   font-size: 16px;
   line-height: 1.4;
 }
-.page-duty li svg {
+.page .page-duty li svg {
   width: 18px;
   height: 18px;
   margin-top: 2px;
   color: var(--brand);
 }
-.page-duty-you {
+.page .page-duty-you {
   border: 1px solid var(--hairline);
   background: #fff;
 }
-.page-duty-you li {
+.page .page-duty-you li {
   position: relative;
   display: block;
   padding-left: 30px;
 }
-.page-duty-you li::before {
+.page .page-duty-you li::before {
   content: '';
   position: absolute;
   top: 9px;
@@ -220,12 +220,12 @@
   border-radius: 50%;
   background: var(--ink-site);
 }
-.page-docs ul {
+.page .page-docs ul {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.page-docs li {
+.page .page-docs li {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -234,29 +234,29 @@
   background: #fff;
   font-size: 14px;
 }
-.page-docs li svg {
+.page .page-docs li svg {
   width: 15px;
   height: 15px;
   color: var(--brand);
 }
 
 /* AI trio */
-.page-trio {
+.page .page-trio {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
 }
-.page-trio > div {
+.page .page-trio > div {
   padding: 24px;
   border-radius: 20px;
   background: var(--brand-deep);
   color: #fff;
 }
-.page-trio strong {
+.page .page-trio strong {
   font-size: 20px;
   font-weight: 500;
 }
-.page-trio p {
+.page .page-trio p {
   margin: 10px 0 0;
   font-size: 15px;
   line-height: 1.45;
@@ -264,7 +264,7 @@
 }
 
 /* roles */
-.page-role {
+.page .page-role {
   display: grid;
   grid-template-columns: 1fr 1.3fr;
   gap: 32px;
@@ -272,62 +272,62 @@
   padding: clamp(40px, 6vw, 72px) 0;
   border-bottom: 1px solid var(--hairline);
 }
-.page-role dl {
+.page .page-role dl {
   display: grid;
   gap: 2px;
   margin: 0;
 }
-.page-role dl > div {
+.page .page-role dl > div {
   display: grid;
   grid-template-columns: 0.8fr 1.2fr;
   gap: 16px;
   padding: 16px 20px;
   background: var(--surface-site);
 }
-.page-role dl > div:first-child {
+.page .page-role dl > div:first-child {
   border-radius: 16px 16px 0 0;
 }
-.page-role dl > div:last-child {
+.page .page-role dl > div:last-child {
   border-radius: 0 0 16px 16px;
 }
-.page-role dt {
+.page .page-role dt {
   font-weight: 500;
 }
-.page-role dd {
+.page .page-role dd {
   margin: 0;
   line-height: 1.4;
   color: var(--ink-soft);
 }
-.page-table-wrap {
+.page .page-table-wrap {
   overflow-x: auto;
 }
-.page-table {
+.page .page-table {
   width: 100%;
   min-width: 520px;
   border-collapse: collapse;
   font-size: 15px;
 }
-.page-table th,
-.page-table td {
+.page .page-table th,
+.page .page-table td {
   padding: 14px 16px;
   border-bottom: 1px solid var(--hairline);
   font-weight: 400;
   text-align: left;
 }
-.page-table thead th {
+.page .page-table thead th {
   font-size: 13px;
   color: var(--ink-soft);
 }
-.page-table tbody th {
+.page .page-table tbody th {
   font-weight: 500;
 }
-.page-table td {
+.page .page-table td {
   width: 14%;
   color: var(--brand);
 }
 
 /* integrations */
-.page-legend {
+.page .page-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -336,15 +336,15 @@
   font-size: 14px;
   color: var(--ink-soft);
 }
-.page-legend span:nth-child(2n) {
+.page .page-legend span:nth-child(2n) {
   margin-right: 14px;
 }
-.page-group {
+.page .page-group {
   margin: 0 clamp(12px, 3vw, 40px);
   padding: clamp(32px, 5vw, 56px) 0;
   border-bottom: 1px solid var(--hairline);
 }
-.page-group ul {
+.page .page-group ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px;
@@ -352,7 +352,7 @@
   padding: 0;
   list-style: none;
 }
-.page-connection {
+.page .page-connection {
   display: grid;
   align-content: start;
   gap: 8px;
@@ -363,12 +363,12 @@
   line-height: 1.4;
   color: var(--ink-soft);
 }
-.page-connection strong {
+.page .page-connection strong {
   font-size: 19px;
   font-weight: 500;
   color: var(--ink-site);
 }
-.page-badge {
+.page .page-badge {
   justify-self: start;
   padding: 4px 10px;
   border-radius: 999px;
@@ -376,27 +376,27 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.page-badge-ready {
+.page .page-badge-ready {
   background: #dcefe4;
   color: #1d5c46;
 }
-.page-badge-setup {
+.page .page-badge-setup {
   background: #f3ecd9;
   color: #6b5a2e;
 }
-.page-badge-documents {
+.page .page-badge-documents {
   background: #e3e8f3;
   color: #2f466f;
 }
 
 /* closing call */
-.page-final {
+.page .page-final {
   margin: clamp(32px, 5vw, 56px) 12px 12px;
   padding: clamp(40px, 6vw, 72px) clamp(24px, 4vw, 40px);
   border-radius: 28px;
   background: var(--surface-site);
 }
-.page-final p {
+.page .page-final p {
   max-width: 640px;
   margin: 16px 0 28px;
   font-size: 17px;
@@ -410,18 +410,74 @@
 }
 
 @media (max-width: 900px) {
-  .page-stage,
-  .page-role {
+  .page .page-stage,
+  .page .page-role {
     grid-template-columns: 1fr;
     gap: 20px;
   }
-  .page-trio {
+  .page .page-trio {
     grid-template-columns: 1fr;
   }
 }
 @media (max-width: 560px) {
-  .page-role dl > div {
+  .page .page-role dl > div {
     grid-template-columns: 1fr;
     gap: 4px;
+  }
+}
+
+/* Stage layout: title and lead across the width; below, the screenshot on the left
+   and the cards on the right start at the same line. */
+.page .page-stage {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  grid-template-areas:
+    'head head'
+    'shot body';
+  row-gap: 28px;
+}
+.page .page-stage:not(:has(.page-stage-shot)) {
+  grid-template-areas: 'head body';
+}
+.page .page-stage-head {
+  grid-area: head;
+}
+.page .page-stage-head p {
+  max-width: 620px;
+}
+.page .page-stage-shot {
+  grid-area: shot;
+}
+.page .page-stage-shot .page-shot {
+  margin: 0;
+}
+.page .page-stage-body {
+  grid-area: body;
+}
+
+/* Breathing room between a section title and its blocks. */
+.page .page-section-title {
+  margin: 0 0 32px;
+}
+.page .page-final {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px 48px;
+}
+.page .page-final > div {
+  flex: 1 1 420px;
+}
+.page .page-final p {
+  margin-bottom: 0;
+}
+@media (max-width: 900px) {
+  .page .page-stage,
+  .page .page-stage:not(:has(.page-stage-shot)) {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'head'
+      'shot'
+      'body';
   }
 }

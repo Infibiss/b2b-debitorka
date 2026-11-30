@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Circle, CircleCheck, SlidersHorizontal } from 'lucide-react';
 import { api, dateText, money } from '../../api';
 import { t } from '../../i18n';
 import type { Dashboard, Notify, Stage } from './types';
@@ -117,7 +117,9 @@ export function RecoveryHome({
           <ol className="rc-setup">
             {data.onboarding.items.map((item) => (
               <li key={item.key} className={item.done ? 'is-done' : ''}>
-                <span className="rc-setup-mark">{item.done && <Check size={14} />}</span>
+                <span className="rc-setup-mark">
+                  {item.done ? <CircleCheck size={20} /> : <Circle size={20} />}
+                </span>
                 <div>
                   <strong>{t(item.label)}</strong>
                   <small>{t(item.hint)}</small>

@@ -17,13 +17,28 @@ export function LanguageSwitch() {
 
 /** Interface language as a labelled setting, for the workspace settings page. */
 export function LanguageChoice() {
+  const label = language === 'ru' ? 'Язык интерфейса' : 'Interface language';
   return (
-    <label className="language-choice">
-      {language === 'ru' ? 'Язык интерфейса' : 'Interface language'}
-      <select value={language} onChange={(event) => setLanguage(event.target.value as 'ru' | 'en')}>
-        <option value="ru">Русский</option>
-        <option value="en">English</option>
-      </select>
-    </label>
+    <div className="language-choice" role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className="language-segments">
+        {(
+          [
+            ['ru', 'Русский'],
+            ['en', 'English'],
+          ] as const
+        ).map(([code, name]) => (
+          <button
+            key={code}
+            type="button"
+            lang={code}
+            aria-pressed={language === code}
+            onClick={() => language !== code && setLanguage(code)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
