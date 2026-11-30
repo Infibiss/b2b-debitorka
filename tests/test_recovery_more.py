@@ -106,6 +106,11 @@ def test_upload_proposes_and_applies_only_after_confirmation(client, monkeypatch
     after = detail(client, key)
     assert after['status'] == 'duty_paid' and after['register'][0]['title'] == 'Платёжное поручение'
     assert client.get('/api/recovery/recognitions').json()['items'] == []
+    # The confirmed file stays on the debtor's card and downloads under its own name.
+    assert [(doc['title'], doc['filename']) for doc in after['recognized']] == [('Платёжное поручение', 'pp.pdf')]
+    file = client.get(f"/api/recovery/recognitions/{after['recognized'][0]['id']}/file")
+    assert file.status_code == 200 and file.content.startswith(b'%PDF') and "pp.pdf" in file.headers['content-disposition']
+    assert 'Скачан распознанный документ' in [item['action'] for item in client.get('/api/audit').json()['items']]
 
 
 def test_organizations_are_separate_and_switchable(client):
@@ -178,6 +183,19 @@ def test_schedule_only_sends_to_members_and_records_status(client):
     assert boards.run_report_schedules(config, send=lambda c, plan, today: sent.append(plan['name']) or 'Отправлено') == 0
     assert sent == ['Для бухгалтерии']
     assert client.get('/api/recovery/report-schedules').json()['items'][0]['last_status'] == 'Отправлено'
+
+    # Paused: kept with its settings, not sent; changed: new stage and threshold apply.
+    key = created.json()['id']
+    paused = client.put(f'/api/recovery/report-schedules/{key}', json=body | dict(recipients=[me], active=False, stage='court', min_days=30))
+    assert paused.status_code == 200, paused.text
+    item = client.get('/api/recovery/report-schedules').json()['items'][0]
+    assert item['active'] is False and item['stage'] == 'court' and item['min_days'] == 30
+    with database(config, write=True) as c:
+        c.execute('UPDATE recovery_report_schedules SET last_sent_on=NULL')
+    assert boards.run_report_schedules(config, send=lambda c, plan, today: sent.append(plan['name']) or 'Отправлено') == 0
+    assert 'ООО Север' not in client.get(f'/api/recovery/report-schedules/{key}/preview.csv').text
+    assert client.put('/api/recovery/report-schedules/unknown', json=body | dict(recipients=[me])).status_code == 404
+    assert client.put(f'/api/recovery/report-schedules/{key}', json=body).status_code == 422
 
 
 def test_home_charts_start_from_defaults_and_keep_changes(client):

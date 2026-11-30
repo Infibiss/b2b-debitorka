@@ -27,3 +27,31 @@ def test_export_takes_the_shown_debtors_in_order_with_readable_stage_and_assigne
     # Another tab shows none of them; the plain download still gives everyone.
     assert client.post('/api/recovery/report.csv', json=dict(ids=list(ids.values()), stage='court')).text.strip().count('\n') == 0
     assert client.get('/api/recovery/report.csv').text.count('ООО ') == 3
+
+
+def test_summary_columns_and_xlsx_with_numbers_dates_and_journal(client):
+    import io
+    from openpyxl import load_workbook
+    register(client)
+    invoice(client, company='=ООО Формула', inn='7801234567')
+    ids = list(debtor_ids(client).values())
+
+    text = client.post('/api/recovery/report.csv', json=dict(ids=ids)).text
+    header = text.lstrip('\ufeff').splitlines()[0].split(';')
+    assert {'Не хватает для суда', 'Дней на этапе', 'Присуждено, ₽', 'Осталось по акту, ₽'} <= set(header)
+    assert "'=ООО Формула" in text  # a formula is never handed to the spreadsheet
+
+    response = client.post('/api/recovery/report.xlsx', json=dict(ids=ids))
+    assert response.status_code == 200, response.text
+    assert response.headers['content-type'].startswith('application/vnd.openxmlformats-officedocument.spreadsheetml')
+    sheet = load_workbook(io.BytesIO(response.content)).active
+    titles = [cell.value for cell in sheet[1]]
+    row = {title: cell.value for title, cell in zip(titles, sheet[2])}
+    assert row['Должник'] == "'=ООО Формула" and row['Остаток, ₽'] == 1250.5 and isinstance(row['Остаток, ₽'], float)
+    assert 'Договор' in row['Не хватает для суда'] and row['Этап'] == 'Досудебный'
+    assert sheet.freeze_panes == 'B2'
+    assert client.get('/api/recovery/report.xlsx').status_code == 200
+    assert client.get('/api/recovery/report.pdf').status_code == 422
+
+    actions = [item['action'] for item in client.get('/api/audit').json()['items']]
+    assert actions.count('Выгрузка отчёта') >= 3

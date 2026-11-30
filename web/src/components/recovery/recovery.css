@@ -2653,3 +2653,41 @@
     margin: 0;
   }
 }
+.rc-export-menu summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rc-menu-item {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rc-menu-item:hover,
+.rc-menu-item:focus-visible {
+  background: #e9efeb;
+}
+.rc-export-menu > div {
+  right: auto;
+  left: 0;
+}
+.rc-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.rc-paused {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f1ede4;
+  color: #6b5a2e;
+  font-size: 12px;
+  font-style: normal;
+}

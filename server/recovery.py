@@ -120,9 +120,6 @@ class ActionInput(Input):
     court_name: Line = ''
 
 
-STAGE_LABELS = {rules.PRETRIAL: 'Досудебный', rules.COURT: 'Суд', rules.ENFORCEMENT: 'Исполнение', rules.CLOSED: 'Закрыт'}
-
-
 class DocumentsZipInput(Input):
     ids: list[str] = Field(min_length=1, max_length=500)
 
@@ -991,13 +988,17 @@ def create_router(ctx):
             register = scoped_records(c, tenant, debtor_id, 'recovery_register', case_id=case_id)
             from .recovery_writ import rows as writ_rows
             writ_payments = writ_rows(c, tenant, debtor_id, case_id)
+            from .recovery_recognition import KIND_LABELS as recognized_kinds
+            recognized = [dict(id=row['id'], filename=row['filename'], title=recognized_kinds.get(row['kind'], 'Документ'), applied_at=row['applied_at'])
+                          for row in c.execute("SELECT id,filename,kind,applied_at FROM recovery_recognitions WHERE tenant_id=? AND debtor_id=? AND status='applied' ORDER BY applied_at DESC",
+                                               (tenant, debtor_id))]
         route = view['route'] or rules.recommend_route(view['balance'], disputed=view['status'] == 'dispute', order_cancelled=bool(state.get('order_cancelled')))['route']
         recommendation = rules.recommend_route(view['balance'], disputed=view['status'] == 'dispute', order_cancelled=bool(state.get('order_cancelled')))
         fields = {key: state.get(key) for key in ('claim_sent_on', 'claim_reference', 'duty_amount', 'duty_reference', 'filed_on', 'court_reference', 'case_number', 'act_on', 'writ_number', 'writ_on', 'enforcement_reference', 'promise_amount', 'note')}
         return public(view) | dict(invoices=view['_invoices'], evidence=view['_evidence'], solvency=solvency, deadlines=rules.deadlines(state | dict(status=view['status']), view['oldest_due_on'], context['today']),
                                    economics=rules.economics(view['balance'], route, TARIFF, plan_id) if view['balance'] else None, recommendation=recommendation,
                                    details=json.loads(state.get('details_json') or '{}'), actions=[] if view.get('read_only') or view.get('legacy_review_required') else rules.available_actions(view['status'], route=view['route']), log=logs,
-                                   documents=[row | dict(title=document_title(row['kind'], custom)) for row in documents], custom_templates=[dict(kind='custom:' + key, title=value['title'], stage=value['stage']) for key, value in custom.items()],
+                                   documents=[row | dict(title=document_title(row['kind'], custom)) for row in documents], recognized=recognized, custom_templates=[dict(kind='custom:' + key, title=value['title'], stage=value['stage']) for key, value in custom.items()],
                                    register=register, writ_payments=writ_payments, financing=financing, mail_connected=mail_ready(tenant), **fields)
 
     @router.get('/debtors/{debtor_id}/package')
@@ -1202,8 +1203,9 @@ def create_router(ctx):
         return dict(stages=report_rows(debtors), recovered_amount=recovered, duties_paid_amount=duties,
                     by_status=[dict(status=status, label=rules.STATUSES[status][1], count=sum(item['status'] == status for item in debtors), amount=sum(item['balance'] for item in debtors if item['status'] == status)) for status in rules.STATUSES if any(item['status'] == status for item in debtors)])
 
-    def debtors_csv(c, tenant, ids=None, stage=None):
+    def debtors_export(c, tenant, ids=None, stage=None, kind='csv'):
         from .organizations import team as team_rows
+        from . import recovery_export as export
         names = {row['id']: row['name'] for row in team_rows(c, tenant)}
         debtors = all_cases(c, tenant)
         if ids is not None:
@@ -1211,23 +1213,23 @@ def create_router(ctx):
             debtors = sorted((item for item in debtors if item['id'] in order), key=lambda item: order[item['id']])
         if stage:
             debtors = [item for item in debtors if item['stage'] == stage]
-        output = io.StringIO()
-        writer = csv.writer(output, delimiter=';')
-        writer.writerow(['Должник', 'ИНН', 'Этап', 'Статус', 'Мой статус', 'Ответственный', 'Остаток, ₽', 'Просрочка, дней', 'Документы, %'])
-        for item in debtors:
-            writer.writerow([csv_safe(item['name']), csv_safe(item['inn']), STAGE_LABELS.get(item['stage'], item['stage']), item['status_label'],
-                             csv_safe(item['custom_status']), csv_safe(names.get(item['assignee_id'], '')), money(item['balance']), item['days_overdue'], item['evidence_score']])
-        return Response('﻿' + output.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename="mandato-debtors.csv"', 'Cache-Control': 'private, no-store'})
+        today = business_today()
+        data = export.rows(debtors, names, today)
+        headers = {'Cache-Control': 'private, no-store'}
+        if kind == 'xlsx':
+            return Response(export.to_xlsx(data, today), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            headers=headers | {'Content-Disposition': 'attachment; filename="mandato-debtors.xlsx"'})
+        return Response(export.to_csv(data), media_type='text/csv; charset=utf-8', headers=headers | {'Content-Disposition': 'attachment; filename="mandato-debtors.csv"'})
 
-    @router.get('/report.csv')
-    def report_csv(user=Depends(ctx.get_user)):
+    @router.get('/report.{kind}')
+    def report_file(kind: Literal['csv', 'xlsx'], user=Depends(ctx.get_user)):
         with ctx.database(ctx.config) as c:
-            return debtors_csv(c, user['tenant_id'])
+            return debtors_export(c, user['tenant_id'], kind=kind)
 
-    @router.post('/report.csv')
-    def report_csv_shown(data: ExportInput, user=Depends(ctx.get_user)):
+    @router.post('/report.{kind}')
+    def report_file_shown(kind: Literal['csv', 'xlsx'], data: ExportInput, user=Depends(ctx.get_user)):
         """What the list shows: the tab, filters and search, or only the selected debtors."""
         with ctx.database(ctx.config) as c:
-            return debtors_csv(c, user['tenant_id'], data.ids, data.stage)
+            return debtors_export(c, user['tenant_id'], data.ids, data.stage, kind)
 
     return router

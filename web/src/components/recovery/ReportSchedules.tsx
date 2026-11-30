@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, del, post } from '../../api';
+import { api, del, post, put } from '../../api';
 import { t } from '../../i18n';
-import type { Notify } from './types';
+import { stageNames } from './RecoveryHome';
+import type { Notify, Stage } from './types';
 
 type Column = { key: string; label: string };
 type Member = { id: string; name: string };
@@ -12,13 +13,20 @@ type Schedule = {
   weekdays: number[];
   month_day: number | null;
   hour: number;
+  stage: string;
+  min_days: number;
+  recipients: string[];
+  active: boolean;
   last_sent_on: string | null;
   last_status: string;
 };
 const days = [t('Пн'), t('Вт'), t('Ср'), t('Чт'), t('Пт'), t('Сб'), t('Вс')];
 const blank = {
+  id: '',
   name: '',
   stage: '',
+  minDays: '0',
+  active: true,
   weekdays: [4] as number[],
   monthDay: '',
   hour: '15',
@@ -49,23 +57,49 @@ export function ReportSchedules({ notify }: { notify: Notify }) {
   }, [load]);
   const toggle = <T,>(list: T[], value: T) =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const data = form!;
-    post('/recovery/report-schedules', {
-      name: data.name,
-      stage: data.stage,
-      weekdays: data.weekdays,
-      month_day: data.monthDay ? Number(data.monthDay) : null,
-      hour: Number(data.hour),
-      columns: data.columns,
-      recipients: data.recipients,
-    })
+  const body = (data: typeof blank) => ({
+    name: data.name,
+    stage: data.stage,
+    min_days: Number(data.minDays) || 0,
+    weekdays: data.weekdays,
+    month_day: data.monthDay ? Number(data.monthDay) : null,
+    hour: Number(data.hour),
+    columns: data.columns,
+    recipients: data.recipients,
+    active: data.active,
+  });
+  const asForm = (row: Schedule): typeof blank => ({
+    id: row.id,
+    name: row.name,
+    stage: row.stage,
+    minDays: String(row.min_days),
+    active: row.active,
+    weekdays: row.weekdays,
+    monthDay: row.month_day ? String(row.month_day) : '',
+    hour: String(row.hour),
+    columns: row.columns,
+    recipients: row.recipients,
+  });
+  function save(data: typeof blank, message: string) {
+    const request = data.id
+      ? put(`/recovery/report-schedules/${data.id}`, body(data))
+      : post('/recovery/report-schedules', body(data));
+    return request
       .then(() => {
         setForm(null);
-        notify(t('Расписание сохранено'));
+        notify(message);
         return load();
       })
+      .catch((error) => notify(error.message, true));
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void save(form!, t('Расписание сохранено'));
+  }
+  function remove(row: Schedule) {
+    if (!window.confirm(t('Удалить расписание «{0}»?', [row.name]))) return;
+    void del(`/recovery/report-schedules/${row.id}`)
+      .then(load)
       .catch((error) => notify(error.message, true));
   }
   return (
@@ -89,20 +123,33 @@ export function ReportSchedules({ notify }: { notify: Notify }) {
         {items.map((row) => (
           <li key={row.id}>
             <span>
-              <strong>{row.name}</strong> · {row.weekdays.map((day) => days[day]).join(', ')}
+              <strong>{row.name}</strong>
+              {!row.active && <em className="rc-paused">{t('на паузе')}</em>} ·{' '}
+              {row.weekdays.map((day) => days[day]).join(', ')}
               {row.month_day ? ` · ${t('{0} число', [row.month_day])}` : ''} · {row.hour}:00
+              {row.stage ? ` · ${stageNames[row.stage as Stage]}` : ''}
+              {row.min_days ? ` · ${t('просрочка от {0} дн.', [row.min_days])}` : ''}
               {row.last_status && <small>{`${row.last_sent_on}: ${t(row.last_status)}`}</small>}
             </span>
-            <button
-              className="wf-text-button"
-              onClick={() =>
-                void del(`/recovery/report-schedules/${row.id}`)
-                  .then(load)
-                  .catch((error) => notify(error.message, true))
-              }
-            >
-              {t('Удалить')}
-            </button>
+            <span className="rc-row-actions">
+              <button className="wf-text-button" onClick={() => setForm(asForm(row))}>
+                {t('Изменить')}
+              </button>
+              <button
+                className="wf-text-button"
+                onClick={() =>
+                  void save(
+                    { ...asForm(row), active: !row.active },
+                    row.active ? t('Расписание на паузе') : t('Расписание включено')
+                  )
+                }
+              >
+                {row.active ? t('Пауза') : t('Включить')}
+              </button>
+              <button className="wf-text-button" onClick={() => remove(row)}>
+                {t('Удалить')}
+              </button>
+            </span>
           </li>
         ))}
       </ul>
@@ -125,6 +172,30 @@ export function ReportSchedules({ notify }: { notify: Notify }) {
                 max={23}
                 value={form.hour}
                 onChange={(e) => setForm({ ...form, hour: e.target.value })}
+              />
+            </label>
+            <label>
+              {t('Этап')}
+              <select
+                value={form.stage}
+                onChange={(e) => setForm({ ...form, stage: e.target.value })}
+              >
+                <option value="">{t('Все этапы')}</option>
+                {(Object.keys(stageNames) as Stage[]).map((key) => (
+                  <option key={key} value={key}>
+                    {stageNames[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t('Просрочка от, дней')}
+              <input
+                type="number"
+                min={0}
+                max={3650}
+                value={form.minDays}
+                onChange={(e) => setForm({ ...form, minDays: e.target.value })}
               />
             </label>
             <label>

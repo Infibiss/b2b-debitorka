@@ -834,7 +834,19 @@ export function DebtorCard({
                 </a>
               </li>
             ))}
-            {debtor.documents.length === 0 && (
+            {(debtor.recognized ?? []).map((doc) => (
+              <li key={doc.id}>
+                <span>
+                  {t(doc.title)} · {doc.filename}
+                  <small>{t('Загружен через распознавание')}</small>
+                </span>
+                <a href={`/api/recovery/recognitions/${doc.id}/file`}>
+                  <Download size={14} />
+                  PDF
+                </a>
+              </li>
+            ))}
+            {debtor.documents.length === 0 && !debtor.recognized?.length && (
               <li className="rc-muted">{t('Документы появятся по мере движения дела.')}</li>
             )}
           </ul>

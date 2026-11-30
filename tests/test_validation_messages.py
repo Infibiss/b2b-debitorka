@@ -20,3 +20,20 @@ def test_api_answers_validation_errors_in_russian(client):
     messages = [item['msg'] for item in response.json()['detail']]
     assert messages and all(not any('a' <= ch.lower() <= 'z' for ch in text.split(':')[-1]) for text in messages), messages
     assert response.json()['detail'][0]['loc'][-1] == 'email'
+
+
+def test_server_failure_answers_with_a_code_and_no_internals(client, monkeypatch):
+    from fastapi.testclient import TestClient
+    register(client)
+    monkeypatch.setenv('SUPPORT_EMAIL', 'help@example.ru')
+
+    def boom(*args, **kwargs):
+        raise RuntimeError('secret internal detail')
+
+    monkeypatch.setattr('server.recovery.all_cases', boom)
+    raw = TestClient(client.app, raise_server_exceptions=False, cookies=client.cookies)
+    response = raw.get('/api/recovery/report.csv')
+    assert response.status_code == 500
+    body = response.json()
+    assert len(body['code']) == 8 and body['code'] in body['detail'] and 'help@example.ru' in body['detail']
+    assert 'secret' not in response.text and 'RuntimeError' not in response.text

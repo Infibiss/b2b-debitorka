@@ -25,6 +25,8 @@ SKIP = re.compile(r'/(preview|check|calculate)$')
 ID = r'[^/]+'
 ACTIONS = (
     ('POST', r'/api/auth/logout', 'Выход'),
+    ('POST', r'/api/recovery/report\.(csv|xlsx)', 'Выгрузка отчёта'),
+    ('POST', r'/api/recovery/documents/zip', 'Скачаны документы архивом'),
     ('POST', r'/api/auth/password', 'Смена пароля'),
     ('POST', r'/api/auth/confirm-email/send', 'Запрошено письмо для подтверждения почты'),
     ('POST', r'/api/invoices/import', 'Загрузка реестра'),
@@ -55,6 +57,9 @@ ACTIONS = (
     ('DELETE', rf'/api/portfolio/evidence/{ID}', 'Удалён документ по долгу'),
     ('POST', r'/api/commercial/.*', 'Заявка по тарифу'),
     ('PUT', rf'/api/recovery/dashboards/{ID}', 'Настройка графиков'),
+    ('POST', r'/api/recovery/report-schedules', 'Создано расписание отчёта'),
+    ('PUT', rf'/api/recovery/report-schedules/{ID}', 'Изменено расписание отчёта'),
+    ('DELETE', rf'/api/recovery/report-schedules/{ID}', 'Удалено расписание отчёта'),
 )
 
 
@@ -69,11 +74,12 @@ EXPORTS = (
     (r'/api/export', 'Выгрузка реестра'),
     (r'/api/recovery/debtors/[^/]+/package', 'Скачан пакет для суда'),
     (r'/api/recovery/documents/[^/]+/download', 'Скачан документ'),
+    (r'/api/recovery/recognitions/[^/]+/file', 'Скачан распознанный документ'),
     (r'/api/legal/documents/[^/]+/download', 'Скачан документ'),
     (r'/api/portfolio/evidence/[^/]+/download', 'Скачан документ по долгу'),
     (r'/api/organizations/documents/[^/]+/download', 'Скачан документ организации'),
     (r'/api/portfolio/audit\.csv|/api/portfolio/.*export.*', 'Выгрузка журнала'),
-    (r'/api/recovery/report.csv', 'Выгрузка отчёта'),
+    (r'/api/recovery/report\.(csv|xlsx)', 'Выгрузка отчёта'),
     (r'/api/audit', 'Просмотр журнала'),
 )
 

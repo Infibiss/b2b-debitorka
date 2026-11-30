@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import secrets
 import smtplib
@@ -349,6 +350,16 @@ def create_app():
             ip = (request.client.host if request.client else "")
             await run_in_threadpool(audit.record_request, config, actor, request.method, request.url.path, response.status_code, ip)
         return response
+
+    @application.exception_handler(Exception)
+    async def server_error(request, error):
+        """An unexpected failure gets a short code: the client quotes it, we find the trace in the log.
+        Neither the error text nor the request body is shown to the client."""
+        code = secrets.token_hex(4).upper()
+        logging.getLogger("mandato").error("Error %s on %s %s", code, request.method, request.url.path, exc_info=error)
+        support = os.getenv("SUPPORT_EMAIL", "").strip()
+        where = f"Напишите на {support} и укажите код {code}." if support else f"Если повторится, сообщите в поддержку код {code}."
+        return JSONResponse({"detail": f"Сбой на сервере. {where}", "code": code}, status_code=500)
 
     @application.exception_handler(RequestValidationError)
     async def validation_error(request, error):

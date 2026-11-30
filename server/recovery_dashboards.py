@@ -334,6 +334,20 @@ def add_routes(router, ctx):
                       (key, user['tenant_id'], data.name, ','.join(data.columns), data.stage, data.min_days, json.dumps(data.weekdays), data.month_day, data.hour, json.dumps(data.recipients), int(data.active), user['id'], ctx.now()))
         return dict(id=key)
 
+    @router.put('/report-schedules/{key}')
+    def schedule_update(key: str, data: ScheduleInput, user=Depends(ctx.get_user)):
+        """Change a schedule or pause it (active=false); a paused schedule keeps its settings."""
+        manager(user)
+        with ctx.database(ctx.config, write=True) as c:
+            if not c.execute('SELECT 1 FROM recovery_report_schedules WHERE id=? AND tenant_id=?', (key, user['tenant_id'])).fetchone():
+                ctx.problem(404, 'Отчёт не найден')
+            if not member_emails(c, user['tenant_id'], data.recipients):
+                ctx.problem(422, 'Получатели должны быть сотрудниками организации')
+            c.execute('UPDATE recovery_report_schedules SET name=?,columns=?,stage=?,min_days=?,weekdays_json=?,month_day=?,hour=?,recipients_json=?,active=? WHERE id=? AND tenant_id=?',
+                      (data.name, ','.join(data.columns), data.stage, data.min_days, json.dumps(data.weekdays), data.month_day, data.hour,
+                       json.dumps(data.recipients), int(data.active), key, user['tenant_id']))
+        return dict(id=key)
+
     @router.delete('/report-schedules/{key}')
     def schedule_delete(key: str, user=Depends(ctx.get_user)):
         manager(user)

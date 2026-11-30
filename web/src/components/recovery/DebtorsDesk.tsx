@@ -211,22 +211,34 @@ export function DebtorsDesk({
               {t('Реестр пошлин')}
             </a>
           )}
-          <button
-            className="button button-outline"
-            onClick={() =>
-              downloadPost(
-                '/recovery/report.csv',
-                {
-                  ids: selected.length ? selected : visible.map((item) => item.id),
-                  stage: view === 'archive' ? null : view,
-                },
-                'mandato-debtors.csv'
-              ).catch((error) => notify((error as Error).message, true))
-            }
-          >
-            <Download size={15} />
-            {selected.length ? t('Выгрузить выбранных') : t('Выгрузить')}
-          </button>
+          <details className="rc-columns-menu rc-export-menu">
+            <summary className="button button-outline">
+              <Download size={15} />
+              {selected.length ? t('Выгрузить выбранных') : t('Выгрузить')}
+            </summary>
+            <div>
+              {(['xlsx', 'csv'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className="rc-menu-item"
+                  onClick={(event) => {
+                    event.currentTarget.closest('details')?.removeAttribute('open');
+                    downloadPost(
+                      `/recovery/report.${kind}`,
+                      {
+                        ids: selected.length ? selected : visible.map((item) => item.id),
+                        stage: view === 'archive' ? null : view,
+                      },
+                      `mandato-debtors.${kind}`
+                    ).catch((error) => notify((error as Error).message, true));
+                  }}
+                >
+                  {kind === 'xlsx' ? t('Excel: суммы числами') : t('CSV: для любой программы')}
+                </button>
+              ))}
+            </div>
+          </details>
           <button className="button button-outline" onClick={onCreate}>
             {t('Добавить счёт')}
           </button>

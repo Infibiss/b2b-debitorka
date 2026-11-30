@@ -128,6 +128,7 @@ export type DebtorDetail = Debtor & {
     created_at: string;
   }[];
   documents: { id: string; kind: string; title: string; version: number; created_at: string }[];
+  recognized?: { id: string; filename: string; title: string; applied_at: string }[];
   custom_templates: { kind: string; title: string; stage: Stage }[];
   register: RegisterEntry[];
   writ_payments: WritPayment[];

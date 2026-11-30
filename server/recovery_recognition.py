@@ -237,10 +237,13 @@ def add_routes(router, ctx):
     @router.get('/recognitions/{key}/file')
     def recognition_file(key: str, user=Depends(ctx.get_user)):
         with ctx.database(ctx.config) as c:
-            row = c.execute('SELECT content_base64 FROM recovery_recognitions WHERE id=? AND tenant_id=?', (key, user['tenant_id'])).fetchone()
+            row = c.execute('SELECT content_base64,filename FROM recovery_recognitions WHERE id=? AND tenant_id=?', (key, user['tenant_id'])).fetchone()
         if not row:
             ctx.problem(404, 'Документ не найден')
-        return Response(base64.b64decode(row['content_base64']), media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="document.pdf"', 'Cache-Control': 'private, no-store'})
+        from urllib.parse import quote
+        name = row['filename'] if row['filename'].lower().endswith('.pdf') else row['filename'] + '.pdf'
+        return Response(base64.b64decode(row['content_base64']), media_type='application/pdf', headers={
+            'Content-Disposition': "attachment; filename=\"document.pdf\"; filename*=UTF-8''" + quote(name[:150]), 'Cache-Control': 'private, no-store'})
 
     @router.delete('/recognitions/{key}')
     def recognition_delete(key: str, user=Depends(ctx.get_user)):

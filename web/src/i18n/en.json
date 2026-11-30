@@ -2305,5 +2305,14 @@
   "Почему отменяем": "Why cancel",
   "Отменить поступление": "Cancel receipt",
   "Не удалось выгрузить файл. Попробуйте ещё раз.": "Could not download the file. Please try again.",
-  "Выгрузить выбранных": "Export selected"
+  "Выгрузить выбранных": "Export selected",
+  "Excel: суммы числами": "Excel: amounts as numbers",
+  "CSV: для любой программы": "CSV: for any program",
+  "Удалить расписание «{0}»?": "Delete the schedule «{0}»?",
+  "на паузе": "paused",
+  "просрочка от {0} дн.": "overdue from {0} days",
+  "Расписание на паузе": "Schedule paused",
+  "Расписание включено": "Schedule resumed",
+  "Включить": "Resume",
+  "Загружен через распознавание": "Added through recognition"
 }
