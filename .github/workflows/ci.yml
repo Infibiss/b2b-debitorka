@@ -102,9 +102,14 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
-          github_token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mandato-yandex-cloud" | jq -r .value)
+          code=$(curl -sS -o github.json -w '%{http_code}' -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mandato-yandex-cloud")
+          [ "$code" = 200 ] || { echo "GitHub OIDC token: HTTP $code"; exit 1; }
+          github_token=$(jq -r .value github.json); rm github.json
           echo "::add-mask::$github_token"
-          yandex_token=$(curl -fsS https://auth.yandex.cloud/oauth/token             --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange             --data-urlencode requested_token_type=urn:ietf:params:oauth:token-type:access_token             --data-urlencode audience="$YC_PUSH_SERVICE_ACCOUNT"             --data-urlencode subject_token="$github_token"             --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token | jq -r .access_token)
+          code=$(curl -sS -o yandex.json -w '%{http_code}' https://auth.yandex.cloud/oauth/token --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange --data-urlencode requested_token_type=urn:ietf:params:oauth:token-type:access_token --data-urlencode audience="$YC_PUSH_SERVICE_ACCOUNT" --data-urlencode subject_token="$github_token" --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token)
+          # An error answer carries no token: it is printed to see why the exchange was refused.
+          [ "$code" = 200 ] || { echo "Yandex token exchange: HTTP $code"; cat yandex.json; echo; rm yandex.json; exit 1; }
+          yandex_token=$(jq -r .access_token yandex.json); rm yandex.json
           echo "::add-mask::$yandex_token"
           printf '%s' "$yandex_token" | docker login cr.yandex --username iam --password-stdin
           image="cr.yandex/$YC_REGISTRY/mandato:$GITHUB_SHA"
