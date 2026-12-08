@@ -20,13 +20,10 @@ var/
 *.key
 id_rsa
 id_ed25519
-/lawyers/*
-!/lawyers/03_втб/
-/lawyers/03_втб/*
-!/lawyers/03_втб/QA_Финтех_без_границ_транскрипт.md
-!/lawyers/03_втб/VTB-workshops-materials.zip
-!/lawyers/03_втб/Воркшоп_Защита_данных_20.11.2026_транскрипт.md
-!/lawyers/03_втб/_Воркшоп «Данные, безопасность и комплаенс»_20.11.2026.pdf
+# Business and pitch materials, local agent config: kept locally, not published.
+/lawyers/
+/.claude/
+/agent/status/
 playwright-report/
 test-results/
 .DS_Store
