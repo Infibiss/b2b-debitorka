@@ -5,10 +5,16 @@ REPEAT_HOURS, so a failing page cannot flood the chat. Nothing personal leaves t
 the kind of error, where it happened (route template, file and line) and a count — never request bodies,
 error texts with user data or tokens. Without TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID alerts stay in the
 database only.
+
+Relay: the VM in Yandex Cloud cannot open api.telegram.org, so every message also waits in monitoring_outbox.
+The outside uptime job on GitHub (.github/workflows/uptime.yml) reads the queue every 10 minutes and forwards
+it. It proves itself with a key derived from the bot token (HMAC), which both sides already hold; nothing new
+is shared. The host health check puts its messages into the same queue.
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -19,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
 from .models import Input
@@ -29,13 +35,62 @@ SCHEMA = '''
 CREATE TABLE IF NOT EXISTS monitoring_events (
  key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', count INTEGER NOT NULL DEFAULT 1,
  first_at TEXT NOT NULL, last_at TEXT NOT NULL, notified_at TEXT
+);
+CREATE TABLE IF NOT EXISTS monitoring_outbox (
+ id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at TEXT NOT NULL, delivered_at TEXT
 )
 '''
+OUTBOX_LIMIT = 200
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def initialize_schema(connection):
-    connection.execute(SCHEMA)
+    for statement in SCHEMA.split(';'):
+        if statement.strip():
+            connection.execute(statement)
+
+
+def relay_key():
+    """The relay's key: HMAC of a fixed label with the bot token. None when there is nothing to relay."""
+    from .ai_provider import offline
+    token = os.getenv('TELEGRAM_BOT_TOKEN')
+    if not token or offline():
+        return None
+    return hmac.new(token.encode(), b'mandato-monitoring-relay', hashlib.sha256).hexdigest()
+
+
+def queue(config, text):
+    """Keep the message for the relay; returns its id, or None when relaying is off or the queue is full."""
+    from .database import database
+    if not relay_key():
+        return None
+    import secrets
+    key = secrets.token_hex(8)
+    with database(config, write=True) as c:
+        if c.execute('SELECT COUNT(*) AS n FROM monitoring_outbox WHERE delivered_at IS NULL').fetchone()['n'] >= OUTBOX_LIMIT:
+            return None
+        c.execute('INSERT INTO monitoring_outbox(id,text,created_at) VALUES(?,?,?)', (key, text[:3900], now()))
+    return key
+
+
+def delivered(config, ids):
+    from .database import database
+    with database(config, write=True) as c:
+        for key in ids:
+            c.execute('UPDATE monitoring_outbox SET delivered_at=? WHERE id=? AND delivered_at IS NULL', (now(), key))
+
+
+def dispatch(config, text):
+    """Queue for the relay, then try Telegram directly; a direct success takes it off the queue."""
+    try:
+        key = queue(config, text)
+    except Exception:
+        logging.getLogger('mandato').warning('Monitoring message not queued')
+        key = None
+    sent = send(text)
+    if sent and key:
+        delivered(config, [key])
+    return sent or bool(key)
 
 
 def configured():
@@ -94,9 +149,9 @@ def alert(config, kind, title, detail='', key=None, *, background=True):
     site = os.getenv('APP_URL', 'mandato.ru').replace('https://', '').rstrip('/')
     text = f'Mandato · {site}\n{title}' + (f'\n{detail}' if detail else '') + (f'\nПовторов: {count}' if count > 1 else '')
     if background:
-        threading.Thread(target=send, args=(text,), daemon=True).start()
+        threading.Thread(target=dispatch, args=(config, text), daemon=True).start()
         return True
-    return send(text)
+    return dispatch(config, text)
 
 
 def where(error):
@@ -121,8 +176,40 @@ class ClientError(Input):
     page: Annotated[str, Field(max_length=120)] = ''
 
 
+class Queued(Input):
+    text: Annotated[str, Field(min_length=1, max_length=3000)]
+
+
+class Ack(Input):
+    ids: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=50)]
+
+
+def relay_only(request: Request):
+    key, given = relay_key(), request.headers.get('x-relay-key', '')
+    if not key or not given or not hmac.compare_digest(key, given):
+        raise HTTPException(404, 'Не найдено')
+
+
 def create_router(ctx):
     router = APIRouter(prefix='/api/monitoring', tags=['monitoring'])
+
+    @router.get('/outbox', dependencies=[Depends(relay_only)])
+    def outbox():
+        """Messages the relay still has to deliver, oldest first; anything older than two days is dropped."""
+        from .database import database
+        since = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(timespec='seconds')
+        with database(ctx.config) as c:
+            rows = c.execute('SELECT id,text FROM monitoring_outbox WHERE delivered_at IS NULL AND created_at>? ORDER BY created_at,id LIMIT 20', (since,)).fetchall()
+        return dict(items=[dict(row) for row in rows])
+
+    @router.post('/outbox/ack', status_code=204, dependencies=[Depends(relay_only)])
+    def outbox_ack(data: Ack):
+        delivered(ctx.config, data.ids)
+
+    @router.post('/outbox', status_code=204, dependencies=[Depends(relay_only)])
+    def outbox_add(data: Queued):
+        """The host health check cannot reach Telegram either: its messages join the same queue."""
+        queue(ctx.config, data.text)
 
     @router.post('/client-error', status_code=204)
     def client_error(data: ClientError, user=Depends(ctx.get_user)):

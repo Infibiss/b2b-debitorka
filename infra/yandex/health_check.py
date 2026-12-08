@@ -11,6 +11,8 @@ optional TELEGRAM_THREAD_ID). Without them the script only prints. Nothing perso
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -57,10 +59,20 @@ def send(config, text):
     request = urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage', data=json.dumps(body).encode(),
                                      headers={'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status == 200
+        with urllib.request.urlopen(request, timeout=8) as response:
+            if response.status == 200:
+                return True
     except Exception as error:  # The URL holds the token: only the error type is printed.
-        print('Telegram not delivered:', type(error).__name__, file=sys.stderr)
+        print('Telegram not reachable from the server:', type(error).__name__, file=sys.stderr)
+    # The VM cannot reach Telegram: the message joins the app's queue, the GitHub relay forwards it.
+    key = hmac.new(token.encode(), b'mandato-monitoring-relay', hashlib.sha256).hexdigest()
+    queued = urllib.request.Request(SITE + '/api/monitoring/outbox', data=json.dumps(dict(text=text[:3000])).encode(),
+                                    headers={'Content-Type': 'application/json', 'X-Relay-Key': key, 'Origin': SITE})
+    try:
+        with urllib.request.urlopen(queued, timeout=20) as response:
+            return response.status == 204
+    except Exception as error:
+        print('Message not queued either:', type(error).__name__, file=sys.stderr)
         return False
 
 

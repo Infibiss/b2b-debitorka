@@ -96,3 +96,27 @@ def test_closed_perimeter_keeps_alerts_inside(monkeypatch):
     assert not monitoring.configured() and monitoring.send('x') is False
     monkeypatch.setenv('MANDATO_OFFLINE', 'false')
     assert monitoring.configured()
+
+
+def test_relay_reads_and_acknowledges_the_queue_with_the_derived_key(client, monkeypatch):
+    import hashlib
+    import hmac
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', 'test-only-token')
+    monkeypatch.setenv('TELEGRAM_CHAT_ID', '-1')
+    monkeypatch.setattr(monitoring, 'send', lambda text: False)  # the VM cannot reach Telegram
+    config = client.app.state.config
+    assert monitoring.alert(config, 'server', 'Ошибка сервера: KeyError', 'GET /x', key='relay', background=False)
+    key = hmac.new(b'test-only-token', b'mandato-monitoring-relay', hashlib.sha256).hexdigest()
+    origin = {'Origin': client.app.state.config.app_url} if client.app.state.config.app_url else {}
+    assert client.get('/api/monitoring/outbox').status_code == 404
+    assert client.get('/api/monitoring/outbox', headers={'X-Relay-Key': 'wrong'}).status_code == 404
+    items = client.get('/api/monitoring/outbox', headers={'X-Relay-Key': key}).json()['items']
+    assert len(items) == 1 and 'KeyError' in items[0]['text']
+    # The host health check queues its own messages the same way.
+    assert client.post('/api/monitoring/outbox', json={'text': 'Mandato · сервер\nДиск заполнен на 90%'}, headers={'X-Relay-Key': key, **origin}).status_code == 204
+    items = client.get('/api/monitoring/outbox', headers={'X-Relay-Key': key}).json()['items']
+    assert len(items) == 2
+    assert client.post('/api/monitoring/outbox/ack', json={'ids': [row['id'] for row in items]}, headers={'X-Relay-Key': key, **origin}).status_code == 204
+    assert client.get('/api/monitoring/outbox', headers={'X-Relay-Key': key}).json()['items'] == []
+    monkeypatch.setenv('MANDATO_OFFLINE', 'true')
+    assert client.get('/api/monitoring/outbox', headers={'X-Relay-Key': key}).status_code == 404

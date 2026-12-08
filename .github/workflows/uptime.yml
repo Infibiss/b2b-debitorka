@@ -1,7 +1,10 @@
 name: Uptime
 
-# An outside check: if the whole VM is down, its own health timer cannot report it.
-# Alerts only on a change (up -> down, down -> up), so a long outage is one message, not one per run.
+# An outside check and the Telegram relay.
+# 1. If the whole VM is down, its own health timer cannot report it: this job checks the site from outside
+#    and reports only changes (up -> down, down -> up), so a long outage is one message, not one per run.
+# 2. The VM in Yandex Cloud cannot reach api.telegram.org: the app keeps alerts in a queue and this job
+#    forwards them. It proves itself with HMAC(bot token, "mandato-monitoring-relay"); no extra secret.
 on:
   schedule:
     - cron: '*/10 * * * *'
@@ -18,24 +21,53 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+      SITE: https://mandato.ru
     steps:
       - name: Check the site
         id: site
         run: |
           for attempt in 1 2 3; do
-            if curl -fsS --max-time 20 https://mandato.ru/api/health | grep -q '"status":"ok"'; then
+            if curl -fsS --max-time 20 "$SITE/api/health" | grep -q '"status":"ok"'; then
               echo "up=true" >> "$GITHUB_OUTPUT"; exit 0
             fi
             sleep 20
           done
           echo "up=false" >> "$GITHUB_OUTPUT"
-      - name: Tell the team when the state changes
+
+      - name: Forward queued alerts
+        if: steps.site.outputs.up == 'true' && env.TELEGRAM_BOT_TOKEN != ''
+        shell: python
+        run: |
+          import hashlib, hmac, json, os, urllib.request
+          token, site = os.environ['TELEGRAM_BOT_TOKEN'], os.environ['SITE']
+          key = hmac.new(token.encode(), b'mandato-monitoring-relay', hashlib.sha256).hexdigest()
+          headers = {'X-Relay-Key': key, 'Origin': site, 'Content-Type': 'application/json'}
+          items = json.load(urllib.request.urlopen(urllib.request.Request(site + '/api/monitoring/outbox', headers=headers), timeout=30))['items']
+          done = []
+          for item in items:
+              body = {'chat_id': os.environ['TELEGRAM_CHAT_ID'], 'text': item['text'], 'disable_web_page_preview': True}
+              if os.environ.get('TELEGRAM_THREAD_ID'):
+                  body['message_thread_id'] = int(os.environ['TELEGRAM_THREAD_ID'])
+              request = urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage', data=json.dumps(body).encode(),
+                                               headers={'Content-Type': 'application/json'})
+              try:
+                  urllib.request.urlopen(request, timeout=20)
+                  done.append(item['id'])
+              except Exception as error:
+                  print('Telegram refused one message:', type(error).__name__)
+          if done:
+              urllib.request.urlopen(urllib.request.Request(site + '/api/monitoring/outbox/ack', data=json.dumps({'ids': done}).encode(),
+                                                            headers=headers), timeout=30)
+          print(f'Forwarded {len(done)} of {len(items)}')
+
+      - name: Tell the team when the site state changes
         env:
           GH_TOKEN: ${{ github.token }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
           UP: ${{ steps.site.outputs.up }}
         run: |
           previous=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/uptime.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "success"')
