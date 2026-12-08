@@ -137,6 +137,23 @@ def _parse(config, tenant, raw):
     return invoice_id, sender, text.strip()
 
 
+def _bounce(config, tenant, raw):
+    """A delivery failure report for one of our letters: True when recorded, False when it names no letter of ours,
+    None when the message is not such a report. Only an exact Message-ID we generated is trusted."""
+    from .recovery_contacts import bounce_of, record_bounce
+    try:
+        found = bounce_of(BytesParser(policy=policy.default).parsebytes(raw))
+    except Exception:
+        return None
+    if not found:
+        return None
+    message, recipient = found
+    with database(config, write=True) as c:
+        job = c.execute('''SELECT j.* FROM workflow_message_ids m JOIN workflow_jobs j ON j.id=m.job_id AND j.tenant_id=m.tenant_id
+            WHERE m.message_id=? AND m.tenant_id=? AND j.status IN('sent','unknown','claimed')''', (message, tenant)).fetchone()
+        return bool(job) and record_bounce(c, tenant, dict(job), recipient)
+
+
 def _hold_unreadable(config, tenant, raw, source_key):
     from .workflow import case_items, _exception
     try:
@@ -206,6 +223,13 @@ def poll_once(config):
                 bodies = [value[1] for value in payload if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], bytes)]
                 if status != 'OK' or len(bodies) != 1: raise ValueError('message_body_unavailable')
                 raw = bodies[0]
+                bounced = _bounce(config, tenant, raw) if len(raw) <= MAX_BYTES else None
+                if bounced is not None:
+                    if not bounced: raise ValueError('bounce_not_correlated')
+                    _receipt(config, tenant, key, validity, uid.decode(), 'processed', 'bounce')
+                    processed += 1
+                    box.uid('store', uid, '+FLAGS.SILENT', '(\\Seen)')
+                    continue
                 invoice_id, sender, text = _parse(config, tenant, raw)
                 # IMAP UIDVALIDITY may change after a mailbox rebuild. Exact
                 # original bytes remain the same durable incoming identity.
@@ -217,7 +241,7 @@ def poll_once(config):
                 # Never mark read before source and outcome are durably stored.
                 box.uid('store', uid, '+FLAGS.SILENT', '(\\Seen)')
             except ValueError as error:
-                allowed = {'ambiguous_sender', 'invalid_sender', 'sender_authentication_required', 'reply_not_correlated', 'sender_mismatch', 'plain_text_required', 'text_size_invalid', 'message_size_unavailable', 'message_too_large', 'message_body_unavailable'}
+                allowed = {'bounce_not_correlated', 'ambiguous_sender', 'invalid_sender', 'sender_authentication_required', 'reply_not_correlated', 'sender_mismatch', 'plain_text_required', 'text_size_invalid', 'message_size_unavailable', 'message_too_large', 'message_body_unavailable'}
                 reason = str(error) if str(error) in allowed else 'invalid_message'
                 if raw is not None:
                     _hold_unreadable(config, tenant, raw, 'imap-unreadable:' + key + ':' + validity + ':' + uid.decode())

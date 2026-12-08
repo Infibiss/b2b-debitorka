@@ -133,6 +133,32 @@ test('a known debtor account goes into the bank application in one click', async
   await expect(details.getByRole('button', { name: 'В заявлении' })).toBeDisabled();
 });
 
+test('a debtor keeps several contacts and letters go to the chosen email', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  await page.goto('/app?section=debtors');
+  await page.getByRole('button', { name: 'ООО Север' }).click();
+  const card = page
+    .locator('.rc-card')
+    .filter({ has: page.getByRole('heading', { name: 'Контакты', exact: true }) });
+  const list = card.getByLabel('Контакты должника');
+  await expect(list).toContainText('ap@example.ru');
+  await card.getByRole('button', { name: 'Добавить контакт' }).click();
+  await card.getByLabel('Адрес почты').fill('director@example.ru');
+  await card.getByLabel('Роль').fill('Директор');
+  await card.getByRole('button', { name: 'Добавить', exact: true }).click();
+  const director = list.locator('li').filter({ hasText: 'director@example.ru' });
+  await director.getByRole('button', { name: 'Писать сюда' }).click();
+  await expect(director).toContainText('Для писем');
+  await card.getByRole('button', { name: 'Добавить контакт' }).click();
+  await card.getByLabel('Тип').selectOption('phone');
+  await card.getByLabel('Номер телефона').fill('8 912 345-67-89');
+  await card.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await expect(list).toContainText('+79123456789');
+  await director.getByRole('button', { name: 'Не актуален' }).click();
+  await expect(card).toContainText('Адрес для писем не выбран');
+});
+
 test('provider details and a separate consent are published', async ({ page }) => {
   await page.goto('/company');
   await expect(page.getByText('326265100166493').first()).toBeVisible();

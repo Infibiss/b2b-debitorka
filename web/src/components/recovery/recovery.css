@@ -2835,3 +2835,37 @@
 .rc-account-pick span {
   overflow-wrap: anywhere;
 }
+
+.rc-contacts ul {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.rc-contacts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.rc-contacts li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rc-contacts li strong {
+  overflow-wrap: anywhere;
+}
+.rc-contacts li.is-off strong {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.rc-contact-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

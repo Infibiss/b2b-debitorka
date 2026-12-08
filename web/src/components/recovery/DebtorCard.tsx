@@ -6,6 +6,7 @@ import { api, dateText, money, patch, post, today, toKopeks } from '../../api';
 import { t } from '../../i18n';
 import { ConversationPanel, EvidencePanel } from './DebtorExtras';
 import { RegisterPanel } from './RegisterPanel';
+import { ContactsPanel } from './ContactsPanel';
 import { WritMoney } from './WritMoney';
 import { stageNames } from './RecoveryHome';
 import type { DebtorDetail, FinancingOffer, Meta, Notify } from './types';
@@ -874,6 +875,10 @@ export function DebtorCard({
               />
             </section>
           )}
+          <section className="rc-card rc-span">
+            <h2>{t('Контакты')}</h2>
+            <ContactsPanel debtorId={debtor.id} notify={notify} onChanged={() => void load()} />
+          </section>
           <section className="rc-card rc-span">
             <h2>{t('Данные для документов')}</h2>
             <DetailsForm debtor={debtor} notify={notify} onSaved={() => void load()} />

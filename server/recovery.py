@@ -104,8 +104,8 @@ Line = Annotated[str, Field(max_length=300)]
 
 
 def initialize_schema(connection):
-    from . import recovery_dashboards, recovery_recognition, recovery_writ
-    for statement in (SCHEMA + ';' + recovery_dashboards.SCHEMA + ';' + recovery_recognition.SCHEMA + ';' + recovery_writ.SCHEMA).split(';'):
+    from . import recovery_contacts, recovery_dashboards, recovery_recognition, recovery_writ
+    for statement in (SCHEMA + ';' + recovery_dashboards.SCHEMA + ';' + recovery_recognition.SCHEMA + ';' + recovery_writ.SCHEMA + ';' + recovery_contacts.SCHEMA).split(';'):
         if statement.strip():
             connection.execute(statement)
 
@@ -1081,6 +1081,8 @@ def create_router(ctx):
     recovery_writ.add_routes(router, ctx)
     from . import recovery_hearings
     recovery_hearings.add_routes(router, ctx)
+    from . import recovery_contacts
+    recovery_contacts.add_routes(router, ctx)
 
     def manager(user):
         if user['role'] != 'manager':
