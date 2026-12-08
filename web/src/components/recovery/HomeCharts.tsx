@@ -20,8 +20,11 @@ type TileData = {
   value?: number;
   note?: string;
   months?: boolean;
-  rows?: { label: string; value: number }[];
+  rows?: Row[];
 };
+// `link` opens the debtor list filtered to this row, e.g. `debtors:court|status=hearing`.
+type Row = { label: string; value: number; link?: string | null };
+type Pick = ((link: string) => void) | undefined;
 type Home = {
   scope: 'current' | 'all';
   tiles: Tile[];
@@ -62,10 +65,12 @@ function Columns({
   rows,
   unit,
   months,
+  onPick,
 }: {
-  rows: { label: string; value: number }[];
+  rows: Row[];
   unit: string;
   months?: boolean;
+  onPick: Pick;
 }) {
   const max = Math.max(...rows.map((row) => row.value), 1);
   return (
@@ -78,9 +83,17 @@ function Columns({
         return (
           <div
             key={row.label}
-            className="ch-col"
+            className={`ch-col ${row.link && onPick ? 'ch-link' : ''}`}
             tabIndex={0}
+            role={row.link && onPick ? 'link' : undefined}
             aria-label={`${label}: ${short(row.value, unit)}`}
+            onClick={() => row.link && onPick?.(row.link)}
+            onKeyDown={(event) => {
+              if (row.link && onPick && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+                onPick(row.link);
+              }
+            }}
           >
             <span className="ch-tip">
               {label}: {short(row.value, unit)}
@@ -101,36 +114,43 @@ function Bars({
   rows,
   unit,
   months,
+  onPick,
 }: {
-  rows: { label: string; value: number }[];
+  rows: Row[];
   unit: string;
   months?: boolean;
+  onPick: Pick;
 }) {
   const max = Math.max(...rows.map((row) => row.value), 1);
   return (
     <ul className="ch-bars">
-      {rows.map((row) => (
-        <li key={row.label}>
-          <span>{months ? monthLabel(row.label) : t(row.label)}</span>
-          <div className="ch-bar-track">
-            <i style={{ width: row.value ? `max(4px, ${(row.value / max) * 100}%)` : 0 }} />
-          </div>
-          <strong>{short(row.value, unit)}</strong>
-        </li>
-      ))}
+      {rows.map((row) => {
+        const body = (
+          <>
+            <span>{months ? monthLabel(row.label) : t(row.label)}</span>
+            <div className="ch-bar-track">
+              <i style={{ width: row.value ? `max(4px, ${(row.value / max) * 100}%)` : 0 }} />
+            </div>
+            <strong>{short(row.value, unit)}</strong>
+          </>
+        );
+        return (
+          <li key={row.label}>
+            {row.link && onPick ? (
+              <button type="button" className="ch-bar-link" onClick={() => onPick(row.link!)}>
+                {body}
+              </button>
+            ) : (
+              body
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function Line({
-  rows,
-  unit,
-  months,
-}: {
-  rows: { label: string; value: number }[];
-  unit: string;
-  months?: boolean;
-}) {
+function Line({ rows, unit, months }: { rows: Row[]; unit: string; months?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(...rows.map((row) => row.value), 1);
   const width = 600;
@@ -192,7 +212,7 @@ function Line({
   );
 }
 
-function Chart({ tile, data }: { tile: Tile; data?: TileData }) {
+function Chart({ tile, data, onPick }: { tile: Tile; data?: TileData; onPick: Pick }) {
   if (!data) return <p className="ch-empty">{t('Загружаем…')}</p>;
   if (tile.chart === 'number')
     return (
@@ -205,8 +225,8 @@ function Chart({ tile, data }: { tile: Tile; data?: TileData }) {
   if (!rows.some((row) => row.value > 0)) return <Empty payments={Boolean(data.months)} />;
   if (tile.chart === 'line') return <Line rows={rows} unit={data.unit} months={data.months} />;
   if (tile.chart === 'columns')
-    return <Columns rows={rows} unit={data.unit} months={data.months} />;
-  return <Bars rows={rows} unit={data.unit} months={data.months} />;
+    return <Columns rows={rows} unit={data.unit} months={data.months} onPick={onPick} />;
+  return <Bars rows={rows} unit={data.unit} months={data.months} onPick={onPick} />;
 }
 
 function TileSettings({
@@ -295,10 +315,12 @@ export function HomeCharts({
   editing,
   notify,
   refreshKey,
+  onPick,
 }: {
   editing: boolean;
   notify: Notify;
   refreshKey: number;
+  onPick?: (link: string) => void;
 }) {
   const [home, setHome] = useState<Home | null>(null);
   // Saves go one after another: parallel requests could land out of order
@@ -428,7 +450,11 @@ export function HomeCharts({
                 }
               />
             )}
-            <Chart tile={tile} data={home.data.find((row) => row.id === tile.id)} />
+            <Chart
+              tile={tile}
+              data={home.data.find((row) => row.id === tile.id)}
+              onPick={editing ? undefined : onPick}
+            />
           </article>
         ))}
       </div>

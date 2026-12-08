@@ -1891,6 +1891,33 @@
   gap: 10px;
   font-size: 14px;
 }
+.ch-bars li:has(> .ch-bar-link) {
+  display: block;
+}
+/* A clickable row opens the debtor list filtered to it. */
+.ch-bar-link {
+  display: grid;
+  grid-template-columns: minmax(90px, 34%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% + 12px);
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ch-bar-link:hover,
+.ch-bar-link:focus-visible {
+  background: rgba(44, 110, 85, 0.07);
+}
+.ch-col.ch-link {
+  cursor: pointer;
+}
 .ch-bars span {
   overflow: hidden;
   color: var(--muted);

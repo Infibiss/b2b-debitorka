@@ -441,7 +441,15 @@ def summarize(debtor_id, invoices, context, *, state=None):
                                           paid_in_court=status == 'paid' and bool(state.get('filed_on')) and not state.get('has_court_act'),
                                           award_left=money(rules.award_remaining(details, balance)) if balance <= 0 and status != 'paid' and rules.award_remaining(details, balance) else None,
                                           reminder=rules.follow_up(state | dict(status=status), context['today'])), updated_at=state['updated_at'],
+                limitation_days_left=limitation_days_left(state | dict(status=status), open_invoices, context['today']),
                 _state=state, _evidence=evidence, _invoices=invoices)
+
+
+def limitation_days_left(state, open_invoices, today):
+    """Days until the limitation period ends for the oldest open invoice; None once it no longer applies."""
+    oldest = min((item['due_on'] for item in open_invoices if item.get('due_on')), default=None)
+    found = next((row for row in rules.deadlines(state, oldest, today) if row['key'] == 'limitation'), None)
+    return found['days_left'] if found else None
 
 
 def state_row_default():

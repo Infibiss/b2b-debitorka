@@ -124,10 +124,12 @@ def tile_data(tile, debtors, connection, tenants, today, names):
         return dict(unit='money', rows=[dict(label=row['month'], value=row['amount']) for row in monthly], months=True)
     if tile['chart'] == 'number':
         return dict(unit=unit, value=len({item['id'] for item in chosen}) if tile['measure'] == 'count' else sum(measure_value(item, tile['measure']) for item in chosen))
+    view = tile['stage'] or 'all'
+    aging_link = {label: f'debtors:{view}|days={"" if low is None else low}:{0 if low is None else ("" if high is None else high)}' for _, label, low, high in AGING}
     if tile['group'] == 'aging' and tile['measure'] != 'promised':
         field = 'count' if tile['measure'] == 'count' else 'amount'
-        return dict(unit=unit, rows=[dict(label=row['label'], value=row[field]) for row in aging_rows(chosen)])
-    totals = {}
+        return dict(unit=unit, rows=[dict(label=row['label'], value=row[field], link=aging_link[row['label']]) for row in aging_rows(chosen)])
+    totals, links = {}, {}
     if tile['group'] == 'stage':
         totals = {STAGE_TITLES[key]: 0 for key in (rules.PRETRIAL, rules.COURT, rules.ENFORCEMENT) if not tile['stage'] or key == tile['stage']}
     counted = set()
@@ -138,8 +140,13 @@ def tile_data(tile, debtors, connection, tenants, today, names):
             continue
         counted.add((label, item['id']))
         totals[label] = totals.get(label, 0) + measure_value(item, tile['measure'])
+        # Where a click on this row leads: the debtor list with the matching filter.
+        links.setdefault(label, {'stage': f"debtors:{item['stage']}", 'status': f"debtors:{item['stage']}|status={item['status']}",
+                                 'aging': aging_link.get(label), 'assignee': f"debtors:{view}|assignee={item['assignee_id'] or 'none'}"}.get(tile['group']))
+    if tile['group'] == 'stage':
+        links.update({STAGE_TITLES[key]: f'debtors:{key}' for key in (rules.PRETRIAL, rules.COURT, rules.ENFORCEMENT)})
     ordered = list(totals.items()) if tile['group'] == 'stage' else sorted(totals.items(), key=lambda pair: -pair[1])
-    return dict(unit=unit, rows=[dict(label=key, value=value) for key, value in ordered][:10])
+    return dict(unit=unit, rows=[dict(label=key, value=value, link=links.get(key)) for key, value in ordered][:10])
 
 
 def build_csv(debtors, schedule):

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, Search, SlidersHorizontal, Upload } from 'lucide-react';
 import { api, downloadPost, money, post } from '../../api';
 import { t } from '../../i18n';
+import { navigate, useRouteField } from '../../navigation';
 import { stageNames } from './RecoveryHome';
 import type { Debtor, Meta, Notify, Stage } from './types';
 
-type View = Stage | 'archive';
-const views: View[] = ['pretrial', 'court', 'enforcement', 'closed', 'archive'];
+export type View = Stage | 'all' | 'archive';
+const views: View[] = ['pretrial', 'court', 'enforcement', 'closed', 'all', 'archive'];
 type Filters = {
   status: string;
   assignee: string;
@@ -16,6 +17,8 @@ type Filters = {
   daysTo: string;
   contact: string;
   documents: string;
+  customStatus: string;
+  limitation: string;
   paused: boolean;
 };
 const emptyFilters: Filters = {
@@ -27,8 +30,24 @@ const emptyFilters: Filters = {
   daysTo: '',
   contact: '',
   documents: '',
+  customStatus: '',
+  limitation: '',
   paused: false,
 };
+// A filter can come from the address, e.g. a click on a home chart: `status=promise`, `days=31:60`, `assignee=none`.
+function routeFilters(raw: string): Filters {
+  const params = new URLSearchParams(raw);
+  const [from = '', to = ''] = (params.get('days') ?? '').split(':');
+  return {
+    ...emptyFilters,
+    status: params.get('status') ?? '',
+    assignee: params.get('assignee') ?? '',
+    customStatus: params.get('custom') ?? '',
+    limitation: params.get('limitation') ?? '',
+    daysFrom: from,
+    daysTo: to,
+  };
+}
 const optionalColumns = [
   ['documents', t('Документы')],
   ['assignee', t('Ответственный')],
@@ -54,7 +73,15 @@ function matches(item: Debtor, f: Filters) {
     (!f.status ||
       item.status === f.status ||
       item.cases?.some((scope) => scope.status === f.status)) &&
-    (!f.assignee || item.assignee_id === f.assignee) &&
+    (!f.assignee ||
+      (f.assignee === 'none' ? !item.assignee_id : item.assignee_id === f.assignee)) &&
+    (!f.customStatus || item.custom_status === f.customStatus) &&
+    (!f.limitation ||
+      (item.limitation_days_left !== null &&
+        (f.limitation === 'expired'
+          ? item.limitation_days_left < 0
+          : item.limitation_days_left >= 0 &&
+            item.limitation_days_left <= Number(f.limitation)))) &&
     (!f.amountFrom || rubles >= Number(f.amountFrom)) &&
     (!f.amountTo || rubles <= Number(f.amountTo)) &&
     (!f.daysFrom || item.days_overdue >= Number(f.daysFrom)) &&
@@ -81,7 +108,7 @@ export function DebtorsDesk({
   refreshKey,
   notify,
 }: {
-  initialStage: Stage;
+  initialStage: View;
   meta: Meta | null;
   isManager: boolean;
   onOpen: (id: string, caseId?: string | null) => void;
@@ -93,8 +120,9 @@ export function DebtorsDesk({
   const [items, setItems] = useState<Debtor[] | null>(null);
   const [team, setTeam] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<View>(initialStage);
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [routeFilter] = useRouteField<string>('filter', '');
+  const [filters, setFilters] = useState<Filters>(() => routeFilters(routeFilter));
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(routeFilter));
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -112,13 +140,23 @@ export function DebtorsDesk({
       .catch(() => setTeam([]));
   }, []);
   useEffect(() => setView(initialStage), [initialStage]);
+  useEffect(() => {
+    if (!routeFilter) return;
+    setFilters(routeFilters(routeFilter));
+    setFiltersOpen(true);
+  }, [routeFilter]);
   const inView = (item: Debtor, key: View) =>
     key === 'archive'
       ? item.archived
       : !item.archived &&
         (item.cases?.length
-          ? item.cases.some((scope) => !scope.archived && scope.stage === key)
-          : item.stage === key);
+          ? item.cases.some(
+              (scope) =>
+                !scope.archived && (key === 'all' ? scope.stage !== 'closed' : scope.stage === key)
+            )
+          : key === 'all'
+            ? item.stage !== 'closed'
+            : item.stage === key);
   const statuses = useMemo(() => {
     const found = new Map<string, string>();
     (items ?? [])
@@ -126,12 +164,23 @@ export function DebtorsDesk({
       .forEach((i) => {
         if (i.cases?.length)
           i.cases
-            .filter((scope) => view === 'archive' || scope.stage === view)
+            .filter(
+              (scope) =>
+                view === 'archive' ||
+                (view === 'all' ? scope.stage !== 'closed' : scope.stage === view)
+            )
             .forEach((scope) => found.set(scope.status, scope.status_label));
         else found.set(i.status, i.status_label);
       });
     return [...found];
   }, [items, view]);
+  const customStatuses = useMemo(
+    () =>
+      [...new Set((items ?? []).map((i) => i.custom_status).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [items]
+  );
   if (!items) return <div className="rc-empty">{t('Загружаем…')}</div>;
   const needle = query.trim().toLowerCase();
   const visible = items.filter(
@@ -228,7 +277,7 @@ export function DebtorsDesk({
                       `/recovery/report.${kind}`,
                       {
                         ids: selected.length ? selected : visible.map((item) => item.id),
-                        stage: view === 'archive' ? null : view,
+                        stage: view === 'archive' || view === 'all' ? null : view,
                       },
                       `mandato-debtors.${kind}`
                     ).catch((error) => notify((error as Error).message, true));
@@ -258,9 +307,10 @@ export function DebtorsDesk({
               setView(key);
               setFilters(emptyFilters);
               setSelected([]);
+              if (routeFilter) navigate({ filter: null }, true);
             }}
           >
-            {key === 'archive' ? t('Архив') : stageNames[key]}
+            {key === 'archive' ? t('Архив') : key === 'all' ? t('Все открытые') : stageNames[key]}
             <span>{items.filter((i) => inView(i, key)).length}</span>
           </button>
         ))}
@@ -313,6 +363,7 @@ export function DebtorsDesk({
             {t('Ответственный')}
             <select {...field('assignee')}>
               <option value="">{t('Все')}</option>
+              <option value="none">{t('Не назначен')}</option>
               {team.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
@@ -353,6 +404,29 @@ export function DebtorsDesk({
               <option value="missing">{t('Не хватает')}</option>
             </select>
           </label>
+          {customStatuses.length > 0 && (
+            <label>
+              {t('Мой статус')}
+              <select {...field('customStatus')}>
+                <option value="">{t('Любой')}</option>
+                {customStatuses.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            {t('Срок давности')}
+            <select {...field('limitation')}>
+              <option value="">{t('Любой')}</option>
+              <option value="90">{t('Истекает в 90 дней')}</option>
+              <option value="180">{t('Истекает в 180 дней')}</option>
+              <option value="365">{t('Истекает в течение года')}</option>
+              <option value="expired">{t('Уже истёк')}</option>
+            </select>
+          </label>
           <label className="rc-check">
             <input
               type="checkbox"
@@ -361,7 +435,13 @@ export function DebtorsDesk({
             />
             {t('Только с паузой уведомлений')}
           </label>
-          <button className="wf-text-button" onClick={() => setFilters(emptyFilters)}>
+          <button
+            className="wf-text-button"
+            onClick={() => {
+              setFilters(emptyFilters);
+              if (routeFilter) navigate({ filter: null }, true);
+            }}
+          >
             {t('Сбросить')}
           </button>
         </section>

@@ -44,7 +44,7 @@ import { MailSetup } from './MailSetup';
 import WorkspaceDataSettings from './WorkspaceDataSettings';
 import { LanguageChoice } from './LanguageSwitch';
 import { RecoveryHome } from './recovery/RecoveryHome';
-import { DebtorsDesk } from './recovery/DebtorsDesk';
+import { DebtorsDesk, type View } from './recovery/DebtorsDesk';
 import { DebtorCard } from './recovery/DebtorCard';
 import { RecognizeDesk } from './recovery/RecognizeDesk';
 import { OrganizationDialog, OrganizationMenu } from './recovery/Organizations';
@@ -55,7 +55,7 @@ import {
   ReportsDesk,
   TemplatesDesk,
 } from './recovery/RecoverySettings';
-import type { Meta, Stage } from './recovery/types';
+import type { Meta } from './recovery/types';
 import './recovery/recovery.css';
 import './polish.css';
 type Tab =
@@ -92,7 +92,7 @@ export function Workspace() {
   const [routeTab, setTab] = useRouteField<Tab>('section', 'home');
   const tab = navigation.some((item) => item.id === routeTab) ? routeTab : 'home';
   const [debtorId] = useRouteField<string | null>('debtor', null);
-  const [stage] = useRouteField<Stage>('stage', 'pretrial');
+  const [stage] = useRouteField<View>('stage', 'pretrial');
   const [settingsTab] = useRouteField<SettingsTab>('settingsTab', 'organization');
   const [meta, setMeta] = useState<Meta | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -255,11 +255,13 @@ export function Workspace() {
     notify(modal === 'import' ? t('Реестр загружен') : t('Счёт добавлен'));
   };
   function goTo(target: string) {
-    const [section, detail] = target.split(':');
+    const [where, filter] = target.split('|');
+    const [section, detail] = where.split(':');
     if (section === 'debtors' && detail === 'import') {
       navigate({ section: 'debtors', stage: null, debtor: null });
       setModal('import');
-    } else if (section === 'debtors') navigate({ section, stage: detail || null, debtor: null });
+    } else if (section === 'debtors')
+      navigate({ section, stage: detail || null, debtor: null, filter: filter || null });
     else navigate({ section, settingsTab: detail || null, debtor: null });
   }
   return (

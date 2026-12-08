@@ -50,6 +50,7 @@ export type Debtor = {
   open_invoice_count: number;
   days_overdue: number;
   oldest_due_on: string | null;
+  limitation_days_left: number | null;
   route: 'court_order' | 'statement_of_claim' | null;
   promise_date: string | null;
   evidence_score: number;

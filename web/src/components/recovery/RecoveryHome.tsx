@@ -157,7 +157,7 @@ export function RecoveryHome({
         ))}
       </section>
 
-      <HomeCharts editing={editing} notify={notify} refreshKey={refreshKey} />
+      <HomeCharts editing={editing} notify={notify} refreshKey={refreshKey} onPick={onGo} />
 
       <div className="rc-columns">
         <section className="rc-card">

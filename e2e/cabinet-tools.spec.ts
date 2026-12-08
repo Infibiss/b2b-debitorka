@@ -119,6 +119,27 @@ test('home charts change type, gain a chart and a report gets a schedule', async
   await expect(page.locator('.rc-documents')).toContainText('Для бухгалтерии');
 });
 
+test('a click on a home chart opens the debtor list with that filter', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  await page.reload();
+  const charts = page.getByRole('region', { name: 'Графики' });
+  const stages = charts.locator('.ch-card').filter({ hasText: 'Долг по этапам' });
+  await stages.getByRole('button', { name: /Досудебная работа/ }).click();
+  await expect(page).toHaveURL(/section=debtors/);
+  await expect(page).toHaveURL(/stage=pretrial/);
+  await expect(page.getByRole('button', { name: 'ООО Север' }).first()).toBeVisible();
+  await page.goto('/app?section=home');
+  const statuses = charts.locator('.ch-card').filter({ hasText: 'Должники по статусам' });
+  await statuses.locator('.ch-bar-link').first().click();
+  await expect(page).toHaveURL(/filter=status/);
+  await expect(page.getByLabel('Фильтр по статусу')).not.toHaveValue('');
+  await expect(page.getByRole('button', { name: 'ООО Север' }).first()).toBeVisible();
+  // The limitation filter keeps a fresh debt and hides it once only expired ones are asked for.
+  await page.getByLabel('Срок давности').selectOption('expired');
+  await expect(page.getByRole('button', { name: 'ООО Север' })).toHaveCount(0);
+});
+
 test('the workspace fits every width without sideways scrolling', async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page);
