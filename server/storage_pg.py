@@ -133,7 +133,7 @@ def database(config, *, write=False):
 
 
 def initialize(config):
-    from .database import BASE_SCHEMA_SQL, SCHEMA_VERSION
+    from .database import BASE_SCHEMA_SQL, SCHEMA_MODULES, SCHEMA_VERSION
     with database(config, write=True) as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS schema_version(version BIGINT PRIMARY KEY, applied_at TEXT NOT NULL)")
         row = connection.execute("SELECT MAX(version) AS version FROM schema_version").fetchone()
@@ -148,7 +148,7 @@ def initialize(config):
             statement = re.sub(r"\bREAL\b", "DOUBLE PRECISION", statement, flags=re.I)
             connection.execute(statement)
         connection.execute("INSERT OR IGNORE INTO schema_version(version,applied_at) VALUES(?,?)", (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()))
-        for name in ("finance", "legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "register_import", "audit", "org_documents", "demo"):
+        for name in ("finance", *SCHEMA_MODULES):
             import importlib
             try:
                 module = importlib.import_module("server." + name)

@@ -54,6 +54,12 @@ def database(config, *, write=False):
         connection.close()
 
 
+# Modules that own tables, in creation order. SQLite and PostgreSQL both read this list.
+SCHEMA_MODULES = ('legal', 'agent', 'accounting_import', 'portfolio', 'integrations', 'forecasting', 'negotiation', 'partner', 'workflow',
+                  'yandex_services', 'account_help', 'commercial', 'recovery', 'financing', 'organizations', 'register_import', 'audit',
+                  'org_documents', 'demo', 'monitoring')
+
+
 def initialize(config):
     if config.database_url:
         from .storage_pg import initialize as pg_initialize
@@ -91,7 +97,7 @@ def initialize(config):
             migrate_v3(connection, LEGACY_SCHEMA_SQL)
         from .finance import initialize_schema as initialize_finance
         initialize_finance(connection)
-        for module_name in ('legal', 'agent', 'accounting_import', 'portfolio', 'integrations', 'forecasting', 'negotiation', 'partner', 'workflow', 'yandex_services', 'account_help', 'commercial', 'recovery', 'financing', 'organizations', 'register_import', 'audit', 'org_documents', 'demo', 'monitoring'):
+        for module_name in SCHEMA_MODULES:
             try:
                 module = __import__('server.'+module_name, fromlist=['initialize_schema'])
             except ModuleNotFoundError as error:

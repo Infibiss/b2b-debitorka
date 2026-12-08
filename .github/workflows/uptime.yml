@@ -41,6 +41,8 @@ jobs:
 
       - name: Forward queued alerts
         if: steps.site.outputs.up == 'true' && env.TELEGRAM_BOT_TOKEN != ''
+        # The job's result means «site up or down»: a relay hiccup must not flip it.
+        continue-on-error: true
         shell: python
         run: |
           import hashlib, hmac, json, os, urllib.request
