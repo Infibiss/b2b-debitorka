@@ -274,3 +274,24 @@ def test_rendered_metadata_preserves_shell_variables_without_cli_expansion(tmp_p
     for row in data['write_files']:
         assert row['encoding']=='b64'
         assert base64.b64decode(row['content']).decode()==expected[row['path']]
+
+
+def test_server_deploys_the_ci_image_and_builds_only_as_a_fallback():
+    script = (ROOT / 'infra/yandex/deploy_release.sh').read_text()
+    pull, build = script.index('if pull_image; then'), script.index('"${compose[@]}" build app')
+    assert pull < build < script.index('# BEGIN RECOVERY')
+    # The registry token comes from the VM's own account and lives only in a temporary docker config.
+    assert 'computeMetadata/v1/instance/service-accounts/default/token' in script and 'rm -rf "$config"' in script
+    assert 'docker tag "$image_repository:$release" "agentpay:$release"' in script
+
+
+def test_ci_publishes_the_tested_image_only_from_main_without_a_stored_key():
+    import yaml
+    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    job = workflow['jobs']['verify']
+    assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
+    names = [step.get('name') for step in job['steps']]
+    publish = job['steps'][names.index('Publish the tested image for the server')]
+    assert names.index('Publish the tested image for the server') > names.index('Test browser workflows')
+    assert publish['if'] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    assert 'secrets.' not in publish['run'] and 'audience=mandato-yandex-cloud' in publish['run']

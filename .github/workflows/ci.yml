@@ -13,10 +13,19 @@ concurrency:
   group: mandato-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Yandex Container Registry for production images; identifiers, not secrets.
+  YC_REGISTRY: crpf891agl4ekbhc10td
+  YC_PUSH_SERVICE_ACCOUNT: ajed1spms1dmqik5ci7e
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      # A short-lived GitHub token is exchanged in Yandex Cloud for pushing images (no stored key).
+      id-token: write
     services:
       postgres:
         image: postgres:17-alpine
@@ -88,6 +97,20 @@ jobs:
         run: npm run test:e2e
       - name: Build production container
         run: docker build --tag mandato:ci .
+      - name: Publish the tested image for the server
+        # Only a push to main publishes; the server deploys this exact image after the run is green.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          github_token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mandato-yandex-cloud" | jq -r .value)
+          echo "::add-mask::$github_token"
+          yandex_token=$(curl -fsS https://auth.yandex.cloud/oauth/token             --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange             --data-urlencode requested_token_type=urn:ietf:params:oauth:token-type:access_token             --data-urlencode audience="$YC_PUSH_SERVICE_ACCOUNT"             --data-urlencode subject_token="$github_token"             --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token | jq -r .access_token)
+          echo "::add-mask::$yandex_token"
+          printf '%s' "$yandex_token" | docker login cr.yandex --username iam --password-stdin
+          image="cr.yandex/$YC_REGISTRY/mandato:$GITHUB_SHA"
+          docker tag mandato:ci "$image"
+          docker push "$image"
+          docker logout cr.yandex
       - name: Save browser diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

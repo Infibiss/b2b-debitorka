@@ -41,8 +41,29 @@ if [[ "$public_url" != "https://$public_ip" ]]; then
 fi
 compose=(docker compose --env-file /etc/agentpay/production.env -p agentpay -f compose.production.yml)
 "${compose[@]}" config --quiet
-# On a 2GB VM start only app/DB/proxy. Build first, before any optional observability stack.
-"${compose[@]}" build app
+# The image tested in CI is pulled from Yandex Container Registry with the VM's own service account
+# (token from the metadata service, kept only in a temporary docker config). Building here on the 2 GB VM
+# is the fallback for a release without a published image.
+image_repository=${AGENTPAY_IMAGE_REPOSITORY:-cr.yandex/crpf891agl4ekbhc10td/mandato}
+pull_image() {
+  local config token status=0
+  config=$(mktemp -d)
+  token=$(curl -fsS --max-time 10 -H 'Metadata-Flavor: Google'     http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token     | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])') || status=1
+  if [[ $status == 0 ]]; then
+    printf '%s' "$token" | DOCKER_CONFIG="$config" docker login cr.yandex --username iam --password-stdin >/dev/null || status=1
+  fi
+  if [[ $status == 0 ]]; then
+    DOCKER_CONFIG="$config" timeout 900 docker pull --quiet "$image_repository:$release" && docker tag "$image_repository:$release" "agentpay:$release" || status=1
+  fi
+  rm -rf "$config"
+  return $status
+}
+if pull_image; then
+  echo "Using the CI-tested image $image_repository:$release"
+else
+  echo 'Published image unavailable; building on the server.' >&2
+  "${compose[@]}" build app
+fi
 "${compose[@]}" pull app-db proxy certbot
 if [[ -n "${AGENTPAY_CD_GUARD:-}" ]]; then
   python3 "$AGENTPAY_CD_GUARD" --guard "$release" --public-ip "$public_ip" --public-url "$public_url"
