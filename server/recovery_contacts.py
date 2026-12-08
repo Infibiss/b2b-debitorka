@@ -62,6 +62,10 @@ def mailing_email(connection, tenant, debtor_id):
 
 def set_mailing_email(connection, tenant, debtor_id, email, detail):
     """Write the address to every invoice of the debtor. Unsent drafts go back to drafts, like a manual contact change."""
+    # An address that lived only on invoices stays in the contacts instead of disappearing.
+    for row in connection.execute("SELECT DISTINCT email FROM invoices WHERE tenant_id=? AND counterparty_id=? AND email NOT IN ('',?)", (tenant, debtor_id, email)).fetchall():
+        connection.execute("INSERT INTO recovery_contacts(id,tenant_id,counterparty_id,kind,value,role,created_by,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,counterparty_id,kind,value) DO NOTHING",
+                           (f.uid(), tenant, debtor_id, 'email', row['email'], 'Из реестра', 'system', f.timestamp()))
     for row in connection.execute('SELECT id FROM invoices WHERE tenant_id=? AND counterparty_id=? AND email!=?', (tenant, debtor_id, email)).fetchall():
         connection.execute('UPDATE invoices SET email=? WHERE id=? AND tenant_id=?', (email, row['id'], tenant))
         f.bump(connection, tenant, row['id'], 'contact_changed')

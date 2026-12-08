@@ -370,6 +370,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   align-items: start;
+  /* The card is as tall as the template list next to it; rows must not stretch with it. */
+  align-content: start;
   gap: 0 20px;
   padding: 20px;
 }
@@ -740,4 +742,7 @@
 }
 .workspace #workspace-main :is(.ops-input-group, .settings-form, .ms-fields) > * {
   min-width: 0;
+}
+.workspace #workspace-main .rc-template-editor > .rc-preview {
+  grid-column: 1 / -1;
 }

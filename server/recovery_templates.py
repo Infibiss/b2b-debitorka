@@ -221,7 +221,8 @@ def unknown_variables(text):
 
 
 def render(text, values):
-    return _TOKEN.sub(lambda match: str(values.get(match.group(1), '')), text)
+    # An empty value prints nothing, never «None».
+    return _TOKEN.sub(lambda match: str(values.get(match.group(1)) if values.get(match.group(1)) is not None else ''), text)
 
 
 def build_docx(template, values):

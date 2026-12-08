@@ -23,6 +23,9 @@ def test_contacts_with_roles_and_one_address_for_letters(client):
     director = client.post(url(key) + '?for_letters=true', json=dict(kind='email', value='Director@Example.ru', role='Директор', name='Иван Петров'))
     assert director.status_code == 201, director.text
     assert director.json()['mailing_email'] == 'director@example.ru' and invoice_emails(client, key) == {'director@example.ru'}
+    # The address from the register stays listed, just not for letters.
+    kept = {row['value']: row for row in director.json()['items']}[item['email']]
+    assert kept['id'] and kept['actual'] and not kept['for_letters'] and kept['role'] == 'Из реестра'
     phone = client.post(url(key), json=dict(kind='phone', value='8 (912) 345-67-89', role='Бухгалтерия'))
     assert [row['value'] for row in phone.json()['items'] if row['kind'] == 'phone'] == ['+79123456789']
     assert client.post(url(key), json=dict(kind='phone', value='+7 912 345 67 89')).status_code == 409

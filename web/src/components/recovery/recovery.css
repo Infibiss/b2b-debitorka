@@ -2814,7 +2814,7 @@
   border-radius: 8px;
   background: #fbf3e2;
   color: #79551b;
-  font-family: var(--font, inherit);
+  font-family: 'Onest Variable', system-ui, sans-serif;
   font-size: 13px;
 }
 
