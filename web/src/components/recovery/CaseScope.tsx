@@ -7,6 +7,18 @@ export function caseQuery(debtor: DebtorDetail | null) {
   return debtor?.selected_case_id ? `?case_id=${encodeURIComponent(debtor.selected_case_id)}` : '';
 }
 
+type Scope = NonNullable<DebtorDetail['cases']>[number];
+
+/** A contract with a case in court and a later one shows the invoices, so the two are not confused. */
+function caseLabel(item: Scope, cases: Scope[]) {
+  const invoices = item.invoice_numbers?.join(', ') || String(item.invoice_ids.length);
+  if (!item.contract_number) return t('Без договора · {0}', [invoices]);
+  const shared = cases.filter((other) => other.contract_number === item.contract_number).length > 1;
+  return shared
+    ? t('Договор {0} · {1}', [item.contract_number, invoices])
+    : t('Договор {0}', [item.contract_number]);
+}
+
 export function CaseScope({
   debtor,
   onSelect,
@@ -67,11 +79,7 @@ export function CaseScope({
             {cases.length > 1 && <option value="">{t('Все договоры и счета')}</option>}
             {cases.map((item) => (
               <option key={item.case_id} value={item.case_id}>
-                {item.contract_number
-                  ? t('Договор {0}', [item.contract_number])
-                  : t('Без договора · {0}', [
-                      item.invoice_numbers?.join(', ') || item.invoice_ids.length,
-                    ])}
+                {caseLabel(item, cases)}
               </option>
             ))}
           </select>
@@ -136,11 +144,7 @@ export function CaseScope({
                 disabled={disabled || busy}
                 onClick={() => onSelect(item.case_id)}
               >
-                {item.contract_number
-                  ? t('Договор {0}', [item.contract_number])
-                  : t('Без договора · {0}', [
-                      item.invoice_numbers?.join(', ') || item.invoice_ids.length,
-                    ])}
+                {caseLabel(item, cases)}
               </button>
               <span>{t(item.status_label ?? item.status ?? '')}</span>
               <strong>{money(item.balance)}</strong>

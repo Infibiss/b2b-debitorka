@@ -273,10 +273,18 @@ def case_items(c, tenant):
         LEFT JOIN portfolio_deadline_resolutions r ON r.deadline_id=d.id AND r.tenant_id=d.tenant_id
         WHERE d.tenant_id=? AND r.deadline_id IS NULL AND d.review_on<=? ORDER BY d.review_on''',
         (tenant, str(today + timedelta(days=14))))]
+    # Invoices handed to court stay in that case; the contract's other invoices open the next case.
+    frozen = {row['invoice_id']: row['case_id'] for row in c.execute('SELECT invoice_id,case_id FROM recovery_court_invoices WHERE tenant_id=?', (tenant,))}
+    in_court = set(frozen.values())
     for raw in rows:
         row = dict(raw)
-        key = 'contract:' + row['contract_id'] if row['contract_id'] else 'invoice:' + row['id']
-        groups.setdefault(key, []).append(row)
+        key = frozen.get(row['id'])
+        if not key and row['contract_id']:
+            key, number = 'contract:' + row['contract_id'], 1
+            while key in in_court:
+                number += 1
+                key = f"contract:{row['contract_id']}:{number}"
+        groups.setdefault(key or 'invoice:' + row['id'], []).append(row)
     result = []
     for key, invoices in groups.items():
         first, state = invoices[0], states.get(key, {})

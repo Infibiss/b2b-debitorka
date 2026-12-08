@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS recovery_case_links (
 CREATE TABLE IF NOT EXISTS recovery_legacy_assignments (
  tenant_id TEXT NOT NULL REFERENCES tenants(id), counterparty_id TEXT NOT NULL, case_id TEXT NOT NULL, assigned_by TEXT NOT NULL, assigned_at TEXT NOT NULL, PRIMARY KEY(tenant_id,counterparty_id)
 );
+-- What went to court stays in that case, later or not-yet-due invoices form a new case.
+CREATE TABLE IF NOT EXISTS recovery_court_invoices (
+ tenant_id TEXT NOT NULL REFERENCES tenants(id), invoice_id TEXT NOT NULL, case_id TEXT NOT NULL, counterparty_id TEXT NOT NULL, frozen_at TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,invoice_id)
+);
 CREATE TABLE IF NOT EXISTS recovery_case_archives (
  tenant_id TEXT NOT NULL REFERENCES tenants(id), case_id TEXT NOT NULL, archived_at TEXT NOT NULL, PRIMARY KEY(tenant_id,case_id)
 );
@@ -610,9 +615,10 @@ def recipient_values(details):
 def document_values(view, organization, *, duty=None):
     state, today = view['_state'], business_today()
     details = json.loads(state.get('details_json') or '{}')
-    invoices = [item for item in view['_invoices'] if item['balance'] > 0]
+    invoices = claimable_invoices(view['_invoices'], today)
+    principal = sum(item['balance'] for item in invoices)
     result = sanctions(invoices, today, details, view.get('_payments') or {})
-    claim_total = view['balance'] + (result['total'] or 0)
+    claim_total = principal + (result['total'] or 0)
     table = '\n'.join(f"Счёт № {item['number']} от {day(item['issued_on'])}, срок оплаты {day(item['due_on'])}: {money(item['balance'])} руб." for item in invoices)
     interest_text = sanction_paragraph(result, today)
     signatory = organization.get('signatory') or ''
@@ -623,7 +629,7 @@ def document_values(view, organization, *, duty=None):
         # One-off supplies without a written contract: the invoices are the basis.
         'contract': details.get('contract') or 'в упрощённой форме: ' + ', '.join('счёт № ' + item['number'] for item in invoices) + ' и документы о передаче (п. 3 ст. 434, п. 3 ст. 438 ГК РФ)',
         'performance_documents': details.get('performance_documents'), 'invoices': table, 'interest_text': interest_text or ' ',
-        'principal': money(view['balance']), 'balance': money(view['balance']), 'claim_total': money(claim_total), 'duty': money(duty or state.get('duty_amount') or 0),
+        'principal': money(principal), 'balance': money(view['balance']), 'claim_total': money(claim_total), 'duty': money(duty or state.get('duty_amount') or 0),
         'today': day(today), 'pretrial_days': state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS, 'claim_sent_on': day(state.get('claim_sent_on')),
         'claim_reference': state.get('claim_reference'), 'court.name': details.get('court_name'), 'court.address': details.get('court_address'),
         'case_number': state.get('case_number'), 'act_on': day(state.get('act_on')), 'writ_number': state.get('writ_number'), 'writ_on': day(state.get('writ_on')),
@@ -691,6 +697,34 @@ def upsert_state(connection, tenant, debtor_id, status, values, case_id=None, *,
         fields['stage_changed_at'] = stamp
     assignments = ','.join(f'{key}=?' for key in fields)
     connection.execute(f'UPDATE recovery_debtors SET {assignments} WHERE tenant_id=? AND counterparty_id=?', (*fields.values(), tenant, debtor_id))
+
+
+def adopt_history(connection, tenant, debtor_id, case_id, actor_id):
+    """The debtor's shared state, log and documents become this case's own, so a second case can start clean."""
+    legacy = state_row(connection, tenant, debtor_id)
+    upsert_state(connection, tenant, debtor_id, legacy['status'], legacy, case_id=case_id, force_case=True)
+    for table, kind in (('recovery_log', 'log'), ('recovery_documents', 'document'), ('recovery_register', 'register')):
+        for row in connection.execute(f'SELECT id FROM {table} WHERE tenant_id=? AND counterparty_id=? AND id NOT IN (SELECT record_id FROM recovery_case_links WHERE tenant_id=? AND kind=?)',
+                                      (tenant, debtor_id, tenant, kind)).fetchall():
+            case_link(connection, tenant, kind, row['id'], case_id)
+    connection.execute('INSERT INTO recovery_legacy_assignments VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,counterparty_id) DO NOTHING', (tenant, debtor_id, case_id, actor_id, f.timestamp()))
+    return legacy
+
+
+def claimable_invoices(invoices, today):
+    """Only overdue unpaid invoices are claimed: one not yet due would be refused by the court and cost duty."""
+    return [item for item in invoices if item['balance'] > 0 and item['due_on'] < str(today)]
+
+
+def freeze_court_invoices(connection, tenant, debtor_id, view, actor_id):
+    """Fix what goes to court. The case keeps its own state, so invoices outside it form a separate case."""
+    case_id = view['case_id']
+    # A single case keeps its state on the debtor; it moves to the case before anything can split off.
+    if not connection.execute('SELECT 1 AS x FROM recovery_case_states WHERE tenant_id=? AND counterparty_id=?', (tenant, debtor_id)).fetchone():
+        adopt_history(connection, tenant, debtor_id, case_id, actor_id)
+    stamp = f.timestamp()
+    for item in claimable_invoices(view['_invoices'], business_today()):
+        connection.execute('INSERT INTO recovery_court_invoices VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,invoice_id) DO NOTHING', (tenant, item['id'], case_id, debtor_id, stamp))
 
 
 def log(connection, tenant, debtor_id, action, before, after, detail, actor_id, actor_name, case_id=None):
@@ -766,6 +800,9 @@ def apply_action(connection, tenant, debtor_id, data: ActionInput, actor_id, act
         values = dict(claim_sent_on=str(data.sent_on), claim_reference=data.reference, pretrial_days=context['automation']['pretrial_days'])
         detail = data.reference
     elif action == 'to_court':
+        if not claimable_invoices(view['_invoices'], business_today()):
+            f.fail(409, 'В суд передаются только просроченные счета, а срок оплаты ещё не наступил')
+        freeze_court_invoices(connection, tenant, debtor_id, view, actor_id)
         recommendation = rules.recommend_route(claim_total, disputed=status == 'dispute', order_cancelled=bool(state.get('order_cancelled')))
         values = dict(route=recommendation['route'], claim_amount=claim_total)
         detail = recommendation['reason']
@@ -1122,12 +1159,7 @@ def create_router(ctx):
                 ctx.problem(409, 'Прежняя история уже распределена или отсутствует')
             if c.execute('SELECT case_id FROM recovery_case_states WHERE tenant_id=? AND case_id=?', (tenant, case_id)).fetchone():
                 ctx.problem(409, 'В выбранном деле уже есть своя история')
-            legacy = state_row(c, tenant, debtor_id)
-            upsert_state(c, tenant, debtor_id, legacy['status'], legacy, case_id=case_id, force_case=True)
-            for table, kind in (('recovery_log','log'), ('recovery_documents','document'), ('recovery_register','register')):
-                for row in c.execute(f'SELECT id FROM {table} WHERE tenant_id=? AND counterparty_id=? AND id NOT IN (SELECT record_id FROM recovery_case_links WHERE tenant_id=? AND kind=?)', (tenant, debtor_id, tenant, kind)).fetchall():
-                    case_link(c, tenant, kind, row['id'], case_id)
-            c.execute('INSERT INTO recovery_legacy_assignments VALUES(?,?,?,?,?)', (tenant, debtor_id, case_id, user['id'], ctx.now()))
+            legacy = adopt_history(c, tenant, debtor_id, case_id, user['id'])
             # Human reviews contact authority again after assigning the old aggregate.
             for item in case_views(c, tenant, debtor_id):
                 set_reminders(c, tenant, item, active=False)
