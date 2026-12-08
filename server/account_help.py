@@ -1,12 +1,14 @@
 """Service mail recovery and operator-assisted tenant mail setup."""
 import hashlib
 import json
+import logging
 import os
 import secrets
 import smtplib
 import ssl
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -95,27 +97,38 @@ def mark_confirmed(connection, user_id, stamp):
         connection.execute('INSERT INTO email_confirmations(user_id,email,confirmed_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,confirmed_at=excluded.confirmed_at', (user_id, row['email'], stamp))
 
 
+def log_mail_failure(purpose, error):
+    # SMTP replies may contain credentials, recipient addresses or the message itself.
+    logging.getLogger(__name__).warning("Service mail failed: %s, %s, SMTP code %s",
+                                        purpose, type(error).__name__, getattr(error, 'smtp_code', None))
+
+
 def queue_confirmation(config, user_id):
-    """Send a confirmation link; at most one per user per minute. Silent when service mail is off."""
+    """Return False if service mail is unavailable, True on submission or a recent request."""
     if not recovery_configured() or not config.app_url:
-        return
+        return False
     from .database import database
     now = datetime.now(timezone.utc)
     with database(config, write=True) as c:
         user = c.execute('SELECT id,email FROM users WHERE id=?', (user_id,)).fetchone()
-        if not user or email_confirmed(c, user['id'], user['email']):
-            return
+        if not user:
+            return False
+        if email_confirmed(c, user['id'], user['email']):
+            return True
         if c.execute('SELECT token_hash FROM email_tokens WHERE user_id=? AND created_at>?', (user_id, (now - timedelta(minutes=1)).isoformat())).fetchone():
-            return
+            return True
         token = secrets.token_urlsafe(48)
         hashed = hashlib.sha256(token.encode()).hexdigest()
         c.execute('DELETE FROM email_tokens WHERE expires_at<=?', (now.isoformat(),))
         c.execute('INSERT INTO email_tokens VALUES(?,?,?,?,?)', (hashed, user_id, user['email'], (now + timedelta(days=3)).isoformat(), now.isoformat()))
     try:
         send_confirmation(user['email'], config.app_url.rstrip('/') + '/app#confirm=' + token)
-    except (OSError, smtplib.SMTPException, ValueError):
+    except (OSError, smtplib.SMTPException, ValueError) as error:
+        log_mail_failure('confirmation', error)
         with database(config, write=True) as c:
             c.execute('DELETE FROM email_tokens WHERE token_hash=?', (hashed,))
+        return False
+    return True
 
 
 def send_service_mail(email, subject, body):
@@ -123,6 +136,8 @@ def send_service_mail(email, subject, body):
     mail['Subject'] = subject
     mail['From'] = os.environ['AUTH_SMTP_FROM']
     mail['To'] = email
+    mail['Date'] = formatdate(usegmt=True)
+    mail['Message-ID'] = make_msgid(domain=mail['From'].addresses[0].domain)
     mail.set_content(body)
     use_ssl = os.getenv('AUTH_SMTP_USE_SSL', 'false').lower() == 'true'
     cls = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
@@ -165,8 +180,8 @@ def create_router(ctx):
             c.execute('INSERT INTO password_resets VALUES(?,?,?,?)', (hashed, user['id'], (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(), ctx.now()))
         try:
             send_recovery(email, ctx.config.app_url.rstrip('/') + '/app#reset=' + token)
-        except (OSError, smtplib.SMTPException, ValueError):
-            # Never log tokens or addresses. Failed tokens cannot be used.
+        except (OSError, smtplib.SMTPException, ValueError) as error:
+            log_mail_failure('recovery', error)
             with ctx.database(ctx.config, write=True) as c:
                 c.execute('DELETE FROM password_resets WHERE token_hash=?', (hashed,))
 

@@ -3012,6 +3012,8 @@
   "Наблюдатель может только смотреть. Изменения вносят руководитель и бухгалтер": "A viewer can only look. Changes are made by the manager and the accountant",
   "Не удалось открыть PDF. Проверьте, что файл не защищён паролем": "Could not open the PDF. Check that it is not password-protected",
   "Неверная позиция истории": "Invalid history position",
+  "Не удалось отправить письмо для подтверждения. Попробуйте войти ещё раз через минуту.": "We couldn't send the confirmation email. Try signing in again in a minute.",
+  "Подтвердите почту. Проверьте входящие и папку «Спам». Если письма нет, попробуйте войти ещё раз через минуту.": "Confirm your email address. Check your inbox and spam folder. If the email doesn't arrive, try signing in again in a minute.",
   "Неверный email или пароль": "Wrong email or password",
   "Недопустимое название файла": "Invalid file name",
   "Недостаточно нераспределённого банковского поступления": "Not enough unallocated bank receipt",

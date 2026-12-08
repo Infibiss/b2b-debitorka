@@ -1,6 +1,8 @@
 """Recovery tokens, tenant setup requests and unified document archive."""
 import hashlib
 import smtplib
+from email.utils import parsedate_to_datetime
+from unittest.mock import MagicMock
 
 import pytest
 from tests.test_api import client, register, invoice
@@ -22,6 +24,23 @@ def recovery_service(client, monkeypatch):
     mail = []
     monkeypatch.setattr(account_help, 'send_recovery', lambda email, link: mail.append((email, link)))
     return mail
+
+
+def test_service_mail_has_unique_message_id_and_date(monkeypatch):
+    monkeypatch.setenv('AUTH_SMTP_FROM', 'Mandato <info@example.ru>')
+    monkeypatch.setenv('AUTH_SMTP_HOST', 'smtp.example.ru')
+    monkeypatch.setenv('AUTH_SMTP_USE_SSL', 'true')
+    transport = MagicMock()
+    smtp = transport.return_value.__enter__.return_value
+    smtp.send_message.return_value = {}
+    monkeypatch.setattr(smtplib, 'SMTP_SSL', transport)
+    account_help.send_confirmation('owner@example.org', 'https://mandato.example/app#confirm=test')
+    account_help.send_recovery('owner@example.org', 'https://mandato.example/app#reset=test')
+    messages = [call.args[0] for call in smtp.send_message.call_args_list]
+    assert len(messages) == 2
+    ids = [str(message['Message-ID']) for message in messages]
+    assert len(set(ids)) == 2 and all(mid.startswith('<') and mid.endswith('@example.ru>') for mid in ids)
+    assert all(parsedate_to_datetime(str(message['Date'])).tzinfo is not None for message in messages)
 
 
 def test_recovery_disabled_is_explicit_and_support_is_placeholder(client):

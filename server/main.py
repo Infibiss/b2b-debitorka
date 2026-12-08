@@ -443,8 +443,9 @@ def create_app():
             with database(config) as connection:
                 confirmed = email_confirmed(connection, user["id"], user["email"])
             if not confirmed:
-                queue_confirmation(config, user["id"])
-                problem(403, f"Подтвердите почту {user['email']}: мы отправили ссылку. Проверьте также папку «Спам».")
+                if not queue_confirmation(config, user["id"]):
+                    problem(503, "Не удалось отправить письмо для подтверждения. Попробуйте войти ещё раз через минуту.")
+                problem(403, "Подтвердите почту. Проверьте входящие и папку «Спам». Если письма нет, попробуйте войти ещё раз через минуту.")
         with database(config, write=True) as connection:
             user = connection.execute("SELECT u.*,t.company FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=?", (user["id"],)).fetchone()
             from .organizations import active_tenant

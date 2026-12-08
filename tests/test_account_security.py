@@ -1,4 +1,6 @@
 """Password change in the workspace, email confirmation and requisites by INN."""
+import smtplib
+
 import pytest
 
 from tests.test_api import client, register  # noqa: F401  (fixture)
@@ -101,6 +103,31 @@ def test_signup_with_inn_waits_for_confirmation_and_link_opens_the_workspace(cli
     assert client.get('/api/recovery/organization').json()['inn'] == '7701234567'
     client.post('/api/auth/logout')
     assert client.post('/api/auth/login', json={'email': 'new@example.ru', 'password': PASSWORD}).status_code == 200
+
+
+def test_login_reports_smtp_failure_and_allows_retry(client, monkeypatch, caplog):
+    register(client)
+    client.app.state.config.app_url = 'https://mandato.example'
+    client.headers['Origin'] = 'https://mandato.example'
+    monkeypatch.setenv('AUTH_SMTP_HOST', 'mail.example')
+    monkeypatch.setenv('AUTH_SMTP_FROM', 'accounts@example.ru')
+    credentials = {'email': 'finance@example.ru', 'password': PASSWORD}
+
+    def reject(email, link):
+        raise smtplib.SMTPDataError(554, (email + ' ' + link).encode())
+
+    monkeypatch.setattr(account_help, 'send_confirmation', reject)
+    refused = client.post('/api/auth/login', json=credentials)
+    assert refused.status_code == 503 and 'Не удалось отправить' in refused.json()['detail']
+    assert 'SMTP code 554' in caplog.text and 'finance@example.ru' not in caplog.text and '#confirm=' not in caplog.text
+    with database(client.app.state.config) as c:
+        assert c.execute('SELECT 1 FROM email_tokens').fetchone() is None
+
+    sent = []
+    monkeypatch.setattr(account_help, 'send_confirmation', lambda email, link: sent.append(email))
+    assert client.post('/api/auth/login', json=credentials).status_code == 403
+    assert client.post('/api/auth/login', json=credentials).status_code == 403
+    assert sent == [credentials['email']]
 
 
 def test_signup_rejects_a_malformed_inn(client):
