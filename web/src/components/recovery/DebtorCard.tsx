@@ -159,6 +159,9 @@ function DetailsForm({
     ogrn: '',
     contract: '',
     performance_documents: '',
+    penalty_percent: '',
+    penalty_clause: '',
+    penalty_cap_percent: '',
     court_name: '',
     court_address: '',
     bank_name: '',
@@ -218,6 +221,11 @@ function DetailsForm({
     ['cedent', t('Первоначальный кредитор (при цессии)')],
     ['custom_status', t('Мой статус')],
   ];
+  const penaltyRows: [keyof typeof form, string, string?][] = [
+    ['penalty_percent', t('Неустойка, % в день'), 'decimal'],
+    ['penalty_clause', t('Пункт договора о неустойке')],
+    ['penalty_cap_percent', t('Не больше, % от суммы счёта'), 'decimal'],
+  ];
   const enforcementRows: [keyof typeof form, string][] = [
     ['bank_bik', t('БИК банка должника')],
     ['bank_address', t('Адрес банка')],
@@ -257,6 +265,23 @@ function DetailsForm({
           {label}
           <input
             value={form[key] ?? ''}
+            onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+          />
+        </label>
+      ))}
+      <h3 className="rc-span">{t('Неустойка по договору')}</h3>
+      <p className="rc-muted rc-span">
+        {t(
+          'Если ставка указана, претензия, иск и расчёт считают неустойку вместо процентов по статье 395 ГК РФ. Частичные оплаты учитываются с даты поступления.'
+        )}
+      </p>
+      {penaltyRows.map(([key, label, mode]) => (
+        <label key={key}>
+          {label}
+          <input
+            value={form[key] ?? ''}
+            inputMode={mode as 'decimal' | undefined}
+            placeholder={key === 'penalty_clause' ? t('например, п. 6.2 договора') : undefined}
             onChange={(e) => setForm({ ...form, [key]: e.target.value })}
           />
         </label>

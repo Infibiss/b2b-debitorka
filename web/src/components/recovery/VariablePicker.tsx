@@ -18,6 +18,7 @@ const GROUPS: [string, (key: string) => boolean][] = [
         'balance_words',
         'interest_text',
         'calculation',
+        'law_articles',
         'claim_total',
         'claim_total_words',
         'duty',

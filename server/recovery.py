@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -144,6 +145,10 @@ class DebtorPatch(Input):
     ogrn: Annotated[str, Field(max_length=15, pattern=r'^\d*$')] = ''
     contract: Line = ''
     performance_documents: Line = ''
+    # Contract penalty: a daily rate, the clause that sets it and an optional cap as a share of the invoice.
+    penalty_percent: Annotated[str, Field(max_length=8, pattern=r'^(\d{1,2}([.,]\d{1,4})?)?$')] = ''
+    penalty_clause: Line = ''
+    penalty_cap_percent: Annotated[str, Field(max_length=6, pattern=r'^(\d{1,3}([.,]\d{1,2})?)?$')] = ''
     court_name: Line = ''
     court_address: Line = ''
     bank_name: Line = ''
@@ -159,6 +164,12 @@ class DebtorPatch(Input):
     bailiff: Line = ''
     ip_number: Line = ''
     fns_office: Line = ''
+
+    @model_validator(mode='after')
+    def penalty_has_a_clause(self):
+        if self.penalty_percent and Decimal(self.penalty_percent.replace(',', '.')) > 0 and not self.penalty_clause.strip():
+            raise ValueError('Укажите пункт договора о неустойке')
+        return self
 
 
 class Organization(Input):
@@ -371,6 +382,7 @@ def load_view(connection, tenant, debtor_id, case_id=None, *, mutate=False):
     if mutate and view.get('legacy_review_required'):
         f.fail(409, 'Руководителю нужно отнести прежнюю историю взыскания к одному из дел')
     view['cases'] = [public(item) for item in cases]
+    view['_payments'] = payment_history(connection, tenant, (item['id'] for item in view['_invoices']))
     if view.get('read_only'):
         view['archived'] = bool(cases) and all(item['archived'] for item in cases)
     return view, context
@@ -485,34 +497,95 @@ def all_cases(connection, tenant, context=None):
             for view in case_views(connection, tenant, debtor_id, context)]
 
 
-def interest(invoices, today):
-    """Art. 395 interest on current balances; omitted rather than guessed when rates are missing."""
-    total, first = 0, None
-    for item in invoices:
-        if item['balance'] <= 0 or date.fromisoformat(item['due_on']) >= today:
-            continue
-        try:
-            result = calculate_debt(principal=item['balance'], due_on=date.fromisoformat(item['due_on']), through_on=today, sanction='art395')
-        except ValueError:
-            return None, None
-        total += result['interest_amount']
-        first = min(first or item['due_on'], item['due_on'])
-    return total, first
+def payment_history(connection, tenant, invoice_ids):
+    """Dated payments per invoice, net of reversals: the penalty or interest base falls the day after each one."""
+    history = {}
+    ids = list(invoice_ids)
+    if not ids:
+        return history
+    marks = ','.join('?' * len(ids))
+    for row in connection.execute(f'SELECT invoice_id, paid_on, amount - reversed_amount AS net FROM payments WHERE tenant_id=? AND invoice_id IN ({marks}) ORDER BY paid_on, id',
+                                  (tenant, *ids)):
+        if row['net'] > 0:
+            history.setdefault(row['invoice_id'], []).append((str(row['paid_on'])[:10], row['net']))
+    return history
 
 
-def calculation_text(invoices, today):
-    """One line per invoice with the Art. 395 interest; a missing rate leaves a plain balance."""
-    lines = []
+def percent_text(value):
+    return value.replace('.', ',')
+
+
+def contract_penalty(details):
+    """The contract's penalty, when the card names a rate; otherwise the claim uses Art. 395 interest."""
+    rate = (details.get('penalty_percent') or '').replace(',', '.')
+    if not rate or Decimal(rate) <= 0:
+        return None
+    cap = (details.get('penalty_cap_percent') or '').replace(',', '.')
+    return dict(rate=rate, clause=details.get('penalty_clause') or 'договору', cap=cap if cap and Decimal(cap) > 0 else None)
+
+
+def sanctions(invoices, today, details, payments):
+    """Contract penalty or Art. 395 interest per overdue invoice; each partial payment lowers the base from the next day.
+
+    A missing rate leaves that invoice without a sum, and the total is then omitted rather than guessed.
+    """
+    penalty = contract_penalty(details)
+    rows = []
     for item in invoices:
         due = date.fromisoformat(item['due_on'])
-        if due >= today:
+        if item['balance'] <= 0 or due >= today:
+            rows.append(dict(item=item, amount=None, paid=[], due=False))
+            continue
+        options = dict(sanction='art395')
+        if penalty:
+            cap = int(Decimal(item['amount']) * Decimal(penalty['cap']) / 100) if penalty['cap'] else None
+            options = dict(sanction='penalty', penalty_daily_percent=penalty['rate'], penalty_basis=penalty['clause'], penalty_agreed=True, penalty_cap_amount=cap)
+        paid = payments.get(item['id'], [])
+        try:
+            start = item['amount'] - (item.get('opening_paid_amount') or 0)
+            result = calculate_debt(principal=start, due_on=due, through_on=today, reductions=[dict(signed_reduction=amount, effective_on=date.fromisoformat(on)) for on, amount in paid], **options) if paid and start > 0 else None
+            # A history that does not add up to today's balance (corrections, odd dates) is not used: the plain balance is.
+            if result is None or result['principal_amount'] != item['balance']:
+                paid, result = [], calculate_debt(principal=item['balance'], due_on=due, through_on=today, **options)
+            rows.append(dict(item=item, amount=result['penalty_amount' if penalty else 'interest_amount'], paid=paid, due=True))
+        except ValueError:
+            rows.append(dict(item=item, amount=None, paid=[], due=True))
+    counted = [row for row in rows if row['due']]
+    failed = any(row['amount'] is None for row in counted)
+    return dict(penalty=penalty, rows=rows, total=None if failed or not counted else sum(row['amount'] for row in counted),
+                since=min((row['item']['due_on'] for row in counted), default=None), paid=any(row['paid'] for row in counted))
+
+
+def sanction_label(penalty):
+    return 'неустойка по договору' if penalty else 'проценты по ст. 395 ГК РФ'
+
+
+def sanction_paragraph(result, today):
+    """The claim's sentence about interest or penalty; empty when there is nothing to claim or no rate to count it."""
+    if not result['total']:
+        return ''
+    penalty, period = result['penalty'], f"за период с {day(result['since'])} по {day(today)}"
+    if penalty:
+        cap = f", но не более {percent_text(penalty['cap'])} % от суммы счёта" if penalty['cap'] else ''
+        text = f"Неустойка по {penalty['clause']} ({percent_text(penalty['rate'])} % от суммы долга за каждый день просрочки{cap}) {period} составляет {money(result['total'])} руб."
+    else:
+        text = f"Проценты по статье 395 ГК РФ {period} составляют {money(result['total'])} руб."
+    return text + (' Расчёт учитывает частичные оплаты с даты их поступления.' if result['paid'] else '')
+
+
+def calculation_text(result, today):
+    """One line per invoice: the balance, partial payments with dates and the interest or penalty."""
+    lines, label = [], sanction_label(result['penalty'])
+    for row in result['rows']:
+        item = row['item']
+        if not row['due']:
             lines.append(f"Счёт № {item['number']}: {money(item['balance'])} руб., срок оплаты {day(item['due_on'])} не наступил.")
             continue
-        try:
-            result = calculate_debt(principal=item['balance'], due_on=due, through_on=today, sanction='art395')
-            lines.append(f"Счёт № {item['number']}: долг {money(item['balance'])} руб., просрочка с {day(item['due_on'])} по {day(today)}, проценты по ст. 395 ГК РФ {money(result['interest_amount'])} руб.")
-        except ValueError:
-            lines.append(f"Счёт № {item['number']}: долг {money(item['balance'])} руб., просрочка с {day(item['due_on'])}.")
+        paid = ('; частичные оплаты: ' + ', '.join(f'{money(amount)} руб. {day(on)}' for on, amount in row['paid'])) if row['paid'] else ''
+        if row['amount'] is None:
+            lines.append(f"Счёт № {item['number']}: долг {money(item['balance'])} руб., просрочка с {day(item['due_on'])}{paid}.")
+        else:
+            lines.append(f"Счёт № {item['number']}: долг {money(item['balance'])} руб., просрочка с {day(item['due_on'])} по {day(today)}{paid}, {label} {money(row['amount'])} руб.")
     return '\n'.join(lines)
 
 
@@ -538,10 +611,10 @@ def document_values(view, organization, *, duty=None):
     state, today = view['_state'], business_today()
     details = json.loads(state.get('details_json') or '{}')
     invoices = [item for item in view['_invoices'] if item['balance'] > 0]
-    accrued, since = interest(invoices, today)
-    claim_total = view['balance'] + (accrued or 0)
+    result = sanctions(invoices, today, details, view.get('_payments') or {})
+    claim_total = view['balance'] + (result['total'] or 0)
     table = '\n'.join(f"Счёт № {item['number']} от {day(item['issued_on'])}, срок оплаты {day(item['due_on'])}: {money(item['balance'])} руб." for item in invoices)
-    interest_text = (f'Проценты по статье 395 ГК РФ за период с {day(since)} по {day(today)} составляют {money(accrued)} руб.' if accrued else '')
+    interest_text = sanction_paragraph(result, today)
     signatory = organization.get('signatory') or ''
     return {
         'creditor.name': organization.get('full_name'), 'creditor.inn': organization.get('inn'), 'creditor.ogrn': organization.get('ogrn'),
@@ -554,7 +627,7 @@ def document_values(view, organization, *, duty=None):
         'today': day(today), 'pretrial_days': state.get('pretrial_days') or rules.DEFAULT_PRETRIAL_DAYS, 'claim_sent_on': day(state.get('claim_sent_on')),
         'claim_reference': state.get('claim_reference'), 'court.name': details.get('court_name'), 'court.address': details.get('court_address'),
         'case_number': state.get('case_number'), 'act_on': day(state.get('act_on')), 'writ_number': state.get('writ_number'), 'writ_on': day(state.get('writ_on')),
-        'bank.name': details.get('bank_name'), 'calculation': calculation_text(invoices, today), 'contact_person': details.get('contact_person'),
+        'bank.name': details.get('bank_name'), 'calculation': calculation_text(result, today), 'law_articles': '309, 310, 330' if result['penalty'] else '309, 310, 395', 'contact_person': details.get('contact_person'),
         'balance_words': rubles_in_words(view['balance']), 'claim_total_words': rubles_in_words(claim_total),
         'order_duty': money(details.get('order_duty_paid') or 0),
         'award_total': money(details.get('award_total') or 0),
@@ -1201,6 +1274,7 @@ def create_router(ctx):
         unknown = templates.unknown_variables(data.heading + data.address + data.body)
         if unknown:
             ctx.problem(422, 'Неизвестные переменные: ' + ', '.join(unknown))
+        refresh_rates()
         tenant = user['tenant_id']
         with ctx.database(ctx.config) as c:
             view, context = load_view(c, tenant, data.debtor_id, data.case_id)

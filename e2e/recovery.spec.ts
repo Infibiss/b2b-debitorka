@@ -69,6 +69,28 @@ test('debtor card holds documents, correspondence and invoice actions', async ({
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a contract penalty set on the card goes into the calculation', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  await page.goto('/app?section=debtors');
+  await page.getByRole('button', { name: 'ООО Север' }).click();
+  const details = page.locator('.rc-card').filter({ hasText: 'Данные для документов' });
+  await details.getByLabel('Неустойка, % в день').fill('0,1');
+  await details.getByLabel('Пункт договора о неустойке').fill('п. 6.2 договора');
+  await details.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(page.getByText('Данные сохранены')).toBeVisible();
+  await page.goto('/app?section=templates');
+  await page
+    .getByRole('navigation', { name: 'Шаблоны' })
+    .getByRole('button', { name: 'Расчёт задолженности и процентов' })
+    .click();
+  const editor = page.locator('.rc-template-editor');
+  await editor.getByRole('button', { name: 'Показать документ' }).click();
+  await expect(editor.getByLabel('Документ с данными должника')).toContainText(
+    'неустойка по договору'
+  );
+});
+
 test('provider details and a separate consent are published', async ({ page }) => {
   await page.goto('/company');
   await expect(page.getByText('326265100166493').first()).toBeVisible();
