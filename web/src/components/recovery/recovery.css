@@ -2733,6 +2733,10 @@
   flex: 1 1 260px;
   min-width: 0;
 }
+.rc-saved-form > label:first-child input {
+  width: 100%;
+  box-sizing: border-box;
+}
 .rc-saved-form .rc-action-buttons {
   margin: 0;
 }

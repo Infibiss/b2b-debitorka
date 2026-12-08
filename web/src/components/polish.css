@@ -746,3 +746,31 @@
 .workspace #workspace-main .rc-template-editor > .rc-preview {
   grid-column: 1 / -1;
 }
+
+/* The count inside an active tab reads as a small pill, not a bare highlight. */
+.workspace #workspace-main .rc-stage-tabs button span {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  text-align: center;
+}
+/* On a phone the head is a grid: its column must take the full width, or the actions shrink to their text. */
+@media (max-width: 560px) {
+  .workspace #workspace-main .rc-head {
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+  }
+  .workspace #workspace-main .rc-head-actions > details > summary {
+    justify-content: center;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .workspace #workspace-main .rc-head-actions > .button {
+    white-space: nowrap;
+  }
+  /* An odd last action takes the whole row instead of wrapping its text in half of it. */
+  .workspace #workspace-main .rc-head-actions > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
