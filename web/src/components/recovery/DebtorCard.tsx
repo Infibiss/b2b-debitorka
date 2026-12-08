@@ -146,6 +146,8 @@ function ActionForm({
   );
 }
 
+type Court = { name: string; address: string; phone: string; email: string; site: string };
+
 function DetailsForm({
   debtor,
   notify,
@@ -187,6 +189,34 @@ function DetailsForm({
   };
   const [form, setForm] = useState(initial);
   const [looking, setLooking] = useState(false);
+  const [courts, setCourts] = useState<Court[]>([]);
+  useEffect(() => {
+    api<{ items: Court[] }>('/recovery/courts')
+      .then((result) => setCourts(result.items))
+      .catch(() => setCourts([]));
+  }, []);
+  function courtByAddress() {
+    api<{ match: Court | null }>(
+      '/recovery/courts?address=' + encodeURIComponent(form.legal_address)
+    )
+      .then(({ match }) => {
+        if (!match) {
+          notify(t('По адресу суд не определился: выберите его из списка.'), true);
+          return;
+        }
+        setForm((current) => ({
+          ...current,
+          court_name: match.name,
+          court_address: match.address,
+        }));
+        notify(
+          t('Суд по адресу должника: {0}. Если в договоре указан другой суд, впишите его.', [
+            match.name,
+          ])
+        );
+      })
+      .catch((error) => notify(error.message, true));
+  }
   function fillByInn() {
     setLooking(true);
     api<Record<string, string>>(`/recovery/organization/lookup?inn=${debtor.inn}`)
@@ -197,6 +227,8 @@ function DetailsForm({
           ogrn: found.ogrn || current.ogrn,
           contact_person: current.contact_person || found.signatory || '',
           fns_office: current.fns_office || found.fns_office || '',
+          court_name: current.court_name || found.court_name || '',
+          court_address: current.court_name ? current.court_address : found.court_address || '',
         }));
         notify(
           found.state && found.state !== 'ACTIVE'
@@ -271,10 +303,29 @@ function DetailsForm({
           {label}
           <input
             value={form[key] ?? ''}
-            onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+            list={key === 'court_name' ? 'arbitration-courts' : undefined}
+            onChange={(e) => {
+              const value = e.target.value;
+              const court = key === 'court_name' ? courts.find((row) => row.name === value) : null;
+              setForm({
+                ...form,
+                [key]: value,
+                ...(court ? { court_address: court.address } : {}),
+              });
+            }}
           />
         </label>
       ))}
+      <datalist id="arbitration-courts">
+        {courts.map((row) => (
+          <option key={row.name} value={row.name} />
+        ))}
+      </datalist>
+      {form.legal_address.trim() && (
+        <button type="button" className="wf-text-button rc-span" onClick={courtByAddress}>
+          {t('Определить суд по адресу должника')}
+        </button>
+      )}
       <h3 className="rc-span">{t('Неустойка по договору')}</h3>
       <p className="rc-muted rc-span">
         {t(

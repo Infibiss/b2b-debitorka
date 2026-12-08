@@ -24,6 +24,7 @@ from . import finance as f
 from . import recovery_rules as rules
 from . import recovery_templates as templates
 from .business_time import business_today
+from .courts import court_for, directory as court_directory
 from .database import database
 from .legal import _ensure_rates, calculate_debt
 from .legal_fees import TARIFF
@@ -1299,7 +1300,16 @@ def create_router(ctx):
             except providers.ProviderUnavailable:
                 unit = None
             found['fns_office'] = unit['name'] if unit else f'налоговую инспекцию с кодом {code}'
+        # A claim goes to the court of the defendant's region (art. 35 APK).
+        court = court_for(found.get('legal_address'))
+        if court:
+            found |= dict(court_name=court['name'], court_address=court['address'])
         return found
+
+    @router.get('/courts')
+    def court_list(address: Annotated[str, Query(max_length=500)] = '', user=Depends(ctx.get_user)):
+        """All arbitration courts of first instance, and the one for this address when it is clear."""
+        return dict(items=court_directory(), match=court_for(address) if address else None)
 
     @router.put('/organization')
     def save_organization(data: Organization, user=Depends(ctx.get_user)):

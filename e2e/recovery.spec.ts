@@ -159,6 +159,20 @@ test('a debtor keeps several contacts and letters go to the chosen email', async
   await expect(card).toContainText('Адрес для писем не выбран');
 });
 
+test('the court follows the debtor address', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  await page.goto('/app?section=debtors');
+  await page.getByRole('button', { name: 'ООО Север' }).click();
+  const details = page.locator('.rc-card').filter({ hasText: 'Данные для документов' });
+  await details.getByLabel('Юридический адрес должника').fill('167000, Респ Коми, г Сыктывкар');
+  await details.getByRole('button', { name: 'Определить суд по адресу должника' }).click();
+  await expect(details.getByLabel('Арбитражный суд')).toHaveValue(
+    'Арбитражный суд Республики Коми'
+  );
+  await expect(details.getByLabel('Адрес суда')).not.toHaveValue('');
+});
+
 test('provider details and a separate consent are published', async ({ page }) => {
   await page.goto('/company');
   await expect(page.getByText('326265100166493').first()).toBeVisible();
