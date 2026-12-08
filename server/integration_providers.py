@@ -355,7 +355,21 @@ def read_party(settings,inn,*,deadline_seconds=None):
                 full_name=text(name.get('full_with_opf') or rows[0].get('value'),300),short_name=text(name.get('short_with_opf'),300),
                 inn=inn,kpp=text(data.get('kpp'),9),ogrn=text(data.get('ogrn'),15),
                 legal_address=text(address.get('unrestricted_value') or address.get('value'),500),
-                signatory=signatory,state=text(state.get('status'),50))
+                signatory=signatory,state=text(state.get('status'),50),
+                tax_office=text((address.get('data') if isinstance(address.get('data'),dict) else {}).get('tax_office'),4))
+
+
+def read_fns_unit(settings,code,*,deadline_seconds=None):
+    """A tax office by its four-digit code (DaData directory), named so it reads after "В "."""
+    if not re.fullmatch(r'[0-9]{4}',code or ''):return None
+    options={'deadline_seconds':deadline_seconds} if deadline_seconds is not None else {}
+    response=request_json('https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/fns_unit',{'Authorization':'Token '+settings['token']},{'query':code},**options)
+    rows=[r for r in bounded_items(response,'suggestions') if isinstance(r.get('data'),dict) and r['data'].get('code')==code]
+    if not rows:return None
+    data=rows[0]['data']
+    name=text(data.get('name_short') or data.get('name') or rows[0].get('value'),300)
+    name=re.sub(r'^(Межрайонная )?([Ии])нспекция',lambda m:('Межрайонную ' if m.group(1) else '')+m.group(2)+'нспекцию',name)
+    return dict(code=code,name=name,address=text(data.get('address'),500))
 
 
 def read_tbank(settings,from_on,to_on,cursor=None):

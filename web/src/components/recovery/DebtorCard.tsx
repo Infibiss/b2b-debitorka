@@ -195,6 +195,7 @@ function DetailsForm({
           legal_address: found.legal_address || current.legal_address,
           ogrn: found.ogrn || current.ogrn,
           contact_person: current.contact_person || found.signatory || '',
+          fns_office: current.fns_office || found.fns_office || '',
         }));
         notify(
           found.state && found.state !== 'ACTIVE'
@@ -237,6 +238,10 @@ function DetailsForm({
     ['fns_office', t('Налоговая инспекция должника')],
   ];
   const showEnforcement = debtor.stage === 'enforcement' || Boolean(debtor.award);
+  // Accounts found earlier (bank statements, FNS reply) are offered for the bank application.
+  const accounts = (debtor.register ?? []).filter(
+    (row) => row.kind === 'bank_account' && /^\d{20}$/.test(row.reference.replace(/\s/g, ''))
+  );
   return (
     <form
       className="rc-details"
@@ -289,6 +294,38 @@ function DetailsForm({
       {showEnforcement && (
         <>
           <h3 className="rc-span">{t('Кому направлять документы по листу')}</h3>
+          {accounts.length > 0 && (
+            <ul className="rc-account-pick rc-span" aria-label={t('Известные счета должника')}>
+              {accounts.map((row) => {
+                const number = row.reference.replace(/\s/g, '');
+                const chosen = form.bank_account === number;
+                return (
+                  <li key={row.id}>
+                    <span>
+                      {row.title} · {number}
+                    </span>
+                    <button
+                      type="button"
+                      className="wf-text-button"
+                      disabled={chosen}
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          bank_account: number,
+                          bank_name: row.title || form.bank_name,
+                          ...(row.title && row.title !== form.bank_name
+                            ? { bank_bik: '', bank_address: '' }
+                            : {}),
+                        })
+                      }
+                    >
+                      {chosen ? t('В заявлении') : t('Указать в заявлении в банк')}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {enforcementRows.map(([key, label]) => (
             <label key={key}>
               {label}

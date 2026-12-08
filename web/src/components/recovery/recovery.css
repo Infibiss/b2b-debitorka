@@ -2817,3 +2817,21 @@
   font-family: var(--font, inherit);
   font-size: 13px;
 }
+
+.rc-account-pick {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rc-account-pick li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.rc-account-pick span {
+  overflow-wrap: anywhere;
+}

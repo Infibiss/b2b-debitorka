@@ -116,3 +116,24 @@ def test_signup_fills_company_details_from_the_register(client, monkeypatch):
     client.headers['X-CSRF-Token'] = created.json()['csrf_token']
     organization = client.get('/api/recovery/organization').json()
     assert organization['ogrn'] == '1027700000001' and organization['signatory'] == 'Генеральный директор Иванов Иван Иванович'
+
+
+def test_requisites_by_inn_name_the_tax_office(client, monkeypatch):
+    import copy
+    register(client)
+    monkeypatch.setenv('DADATA_API_KEY', 'test-only-key')
+    party = copy.deepcopy(PARTY)
+    party['suggestions'][0]['data']['address']['data'] = {'tax_office': '7701'}
+    unit = {'suggestions': [{'value': 'Инспекция ФНС России № 1 по г.Москве', 'data': {'code': '7701', 'name': 'Инспекция Федеральной налоговой службы № 1 по г.Москве', 'address': '101000, г Москва'}}]}
+    urls = []
+    def answer(url, headers, body, **_):
+        urls.append(url.rsplit('/', 1)[1])
+        return party if url.endswith('/party') else unit
+    monkeypatch.setattr(integration_providers, 'request_json', answer)
+    found = client.get('/api/recovery/organization/lookup?inn=7701234567').json()
+    # Named so that it reads after "В " in the application to the tax office.
+    assert found['fns_office'] == 'Инспекцию Федеральной налоговой службы № 1 по г.Москве' and 'tax_office' not in found
+    assert urls == ['party', 'fns_unit']
+    # Without the directory answer the code is still named.
+    unit['suggestions'] = []
+    assert client.get('/api/recovery/organization/lookup?inn=7701234567').json()['fns_office'] == 'налоговую инспекцию с кодом 7701'

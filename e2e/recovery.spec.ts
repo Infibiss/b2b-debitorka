@@ -91,6 +91,48 @@ test('a contract penalty set on the card goes into the calculation', async ({ pa
   );
 });
 
+test('a known debtor account goes into the bank application in one click', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  const csrf = await page.evaluate(
+    async () => (await (await fetch('/api/auth/me')).json()).csrf_token
+  );
+  const headers = { 'X-CSRF-Token': csrf };
+  const debtor = (await (await page.request.get('/api/recovery/debtors')).json()).items[0].id;
+  const day = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
+  const writ = await page.request.post(`/api/recovery/debtors/${debtor}/actions`, {
+    headers,
+    data: {
+      action: 'writ_in_hand',
+      reference: 'ФС 012345678',
+      writ_on: day,
+      act_on: day,
+      case_number: 'А40-1/2026',
+      award_amount: 50000000,
+    },
+  });
+  expect(writ.ok()).toBeTruthy();
+  const account = await page.request.post(`/api/recovery/debtors/${debtor}/register`, {
+    headers,
+    data: {
+      kind: 'bank_account',
+      on_date: day,
+      title: 'ПАО Сбербанк',
+      reference: '40702810900000000001',
+      status: '',
+      note: '',
+    },
+  });
+  expect(account.ok()).toBeTruthy();
+  await page.goto('/app?section=debtors&stage=enforcement');
+  await page.getByRole('button', { name: 'ООО Север' }).first().click();
+  const details = page.locator('.rc-card').filter({ hasText: 'Данные для документов' });
+  await details.getByRole('button', { name: 'Указать в заявлении в банк' }).click();
+  await expect(details.getByLabel('Счёт должника, 20 цифр')).toHaveValue('40702810900000000001');
+  await expect(details.getByLabel('Банк должника', { exact: true })).toHaveValue('ПАО Сбербанк');
+  await expect(details.getByRole('button', { name: 'В заявлении' })).toBeDisabled();
+});
+
 test('provider details and a separate consent are published', async ({ page }) => {
   await page.goto('/company');
   await expect(page.getByText('326265100166493').first()).toBeVisible();

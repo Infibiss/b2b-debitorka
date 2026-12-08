@@ -1260,6 +1260,14 @@ def create_router(ctx):
             ctx.problem(502, 'Реестр сейчас не отвечает. Попробуйте позже или заполните реквизиты вручную')
         if not found:
             ctx.problem(404, 'Организация с таким ИНН не найдена')
+        # The tax office where the company is registered: the addressee of the request for its bank accounts.
+        code = found.pop('tax_office', '')
+        if code:
+            try:
+                unit = providers.read_fns_unit(settings, code)
+            except providers.ProviderUnavailable:
+                unit = None
+            found['fns_office'] = unit['name'] if unit else f'налоговую инспекцию с кодом {code}'
         return found
 
     @router.put('/organization')
