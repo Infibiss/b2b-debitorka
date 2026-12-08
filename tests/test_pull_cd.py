@@ -41,6 +41,7 @@ def test_changed_head_and_success(tmp_path,monkeypatch):
     monkeypatch.setattr(ctl,'deploy',lambda sha:pytest.fail('superseded revision'))
     assert ctl.tick()=='superseded'
     monkeypatch.setattr(ctl,'head',lambda:SHA)
+    monkeypatch.setattr(ctl,'fetch',lambda sha:None)
     deployed=[];monkeypatch.setattr(ctl,'deploy',lambda sha:deployed.append(sha))
     assert ctl.tick()=='deployed' and deployed==[SHA]
     assert ctl.load()['last_success']==SHA
@@ -52,6 +53,7 @@ def test_failure_is_latched_and_state_private(tmp_path,monkeypatch):
     monkeypatch.setattr(ctl,'current',lambda:'b'*40)
     monkeypatch.setattr(ctl,'eligible',lambda sha:True)
     def fail(sha):raise RuntimeError('build failed')
+    monkeypatch.setattr(ctl,'fetch',lambda sha:None)
     monkeypatch.setattr(ctl,'deploy',fail)
     with pytest.raises(RuntimeError):ctl.tick()
     assert ctl.tick()=='failed_revision'
@@ -137,3 +139,29 @@ def test_release_failure_recovery_is_phase_aware(tmp_path,phase,resume):
 def test_docker_configuration_is_writable_despite_protected_home():
     source=(Path(__file__).resolve().parents[1]/'infra/yandex/agentpay-cd.service').read_text()
     assert 'Environment=DOCKER_CONFIG=/var/lib/agentpay-cd/docker' in source
+
+
+def test_network_failure_is_retried_not_latched(tmp_path,monkeypatch):
+    import subprocess
+    ctl=cd.Controller(tmp_path,'https://mandato.ru','158.160.164.25',Path('/trusted/release.sh'))
+    monkeypatch.setattr(ctl,'head',lambda:SHA)
+    monkeypatch.setattr(ctl,'current',lambda:'b'*40)
+    monkeypatch.setattr(ctl,'eligible',lambda sha:True)
+    def slow(sha):raise subprocess.TimeoutExpired('git',900)
+    monkeypatch.setattr(ctl,'fetch',slow)
+    monkeypatch.setattr(ctl,'deploy',lambda sha:pytest.fail('nothing downloaded, nothing to build'))
+    with pytest.raises(subprocess.TimeoutExpired):ctl.tick()
+    assert 'failed_sha' not in ctl.load()
+
+
+def test_fetch_clears_a_lock_left_by_a_killed_fetch(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    ctl=cd.Controller(tmp_path,'https://mandato.ru','158.160.164.25',Path('/trusted/release.sh'))
+    cache=tmp_path/'repository.git';cache.mkdir()
+    (cache/'shallow.lock').write_text('stale')
+    monkeypatch.setattr(cd.shutil,'disk_usage',lambda path:SimpleNamespace(free=10*1024**3))
+    calls=[]
+    monkeypatch.setattr(cd.subprocess,'run',lambda args,**kw:calls.append((args,kw['timeout'])))
+    ctl.fetch(SHA)
+    assert not (cache/'shallow.lock').exists()
+    assert calls and 'fetch' in calls[-1][0] and calls[-1][1]==cd.FETCH_SECONDS

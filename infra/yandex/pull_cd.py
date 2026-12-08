@@ -52,6 +52,10 @@ def request(path):
     return json.loads(raw)
 
 
+# GitHub is slow from the VM (tens of seconds per request): a shallow fetch gets 15 minutes.
+FETCH_SECONDS = 900
+
+
 class Controller:
     def __init__(self, directory, origin, public_ip, release_script):
         self.directory = Path(directory)
@@ -110,26 +114,44 @@ class Controller:
             return 'superseded'
         if self.dry_run:
             return 'eligible_dry_run'
+        # Download first: a slow or broken link to GitHub is retried after the backoff,
+        # not latched as a bad revision that waits for an operator.
+        self.fetch(sha)
+        if self.head() != sha:
+            return 'superseded'
         # Latch before any build: crash/timeout cannot create an infinite retry loop.
         self.save({'failed_sha': sha, 'status': 'deploying', 'at': time.time()})
         self.deploy(sha)
         self.save({'last_success': sha, 'status': 'healthy', 'at': time.time()})
         return 'deployed'
 
+    @staticmethod
+    def git_env():
+        return {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}
+
+    def fetch(self, sha):
+        validate_sha(sha)
+        if shutil.disk_usage(self.directory).free < 3 * 1024**3:
+            raise RuntimeError('Insufficient disk space for safe build and backup')
+        cache = self.directory / 'repository.git'
+        def git(*args):
+            return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *map(str, args)],
+                                  check=True, timeout=FETCH_SECONDS, env=self.git_env())
+        if not cache.exists():
+            git('init', '--bare', cache)
+        # Only this controller uses the cache, and it runs under poll.lock: a lock file
+        # here was left by a fetch killed on timeout and would block every later fetch.
+        for stale in cache.glob('*.lock'):
+            stale.unlink(missing_ok=True)
+        git('--git-dir', cache, 'fetch', '--no-tags', '--depth=1',
+            'https://github.com/' + REPOSITORY + '.git', sha)
+
     def deploy(self, sha):
         validate_sha(sha)
         if shutil.disk_usage(self.directory).free < 3 * 1024**3:
             raise RuntimeError('Insufficient disk space for safe build and backup')
         cache = self.directory / 'repository.git'
-        env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_NOSYSTEM': '1',
-               'GIT_CONFIG_GLOBAL': os.devnull}
-        def git(*args):
-            return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *map(str, args)],
-                                  check=True, timeout=180, env=env)
-        if not cache.exists():
-            git('init', '--bare', cache)
-        git('--git-dir', cache, 'fetch', '--no-tags', '--depth=1',
-            'https://github.com/' + REPOSITORY + '.git', sha)
+        env = self.git_env()
         archive = Path('/opt/agentpay/incoming') / (sha + '.tar')
         partial = archive.with_suffix('.partial')
         with partial.open('wb') as handle:
