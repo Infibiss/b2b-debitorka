@@ -20,6 +20,9 @@ type Item = {
     court: string;
     purpose: string;
     inns: string[];
+    writ_number?: string;
+    fssp_office?: string;
+    bailiff?: string;
   };
 };
 const documentActions = [
@@ -32,6 +35,8 @@ const documentActions = [
   'decision_lost',
   'writ_received',
   'duty_paid',
+  'ip_opened',
+  'ip_ended',
 ];
 
 const readBase64 = (file: File) =>
@@ -99,6 +104,24 @@ function Card({
           <div>
             <dt>{t('Дата документа')}</dt>
             <dd>{dateText(item.fields.act_on)}</dd>
+          </div>
+        )}
+        {item.fields.fssp_office && (
+          <div>
+            <dt>{t('Отделение приставов')}</dt>
+            <dd>{item.fields.fssp_office}</dd>
+          </div>
+        )}
+        {item.fields.bailiff && (
+          <div>
+            <dt>{t('Судебный пристав-исполнитель')}</dt>
+            <dd>{item.fields.bailiff}</dd>
+          </div>
+        )}
+        {item.fields.writ_number && (
+          <div>
+            <dt>{t('Исполнительный лист')}</dt>
+            <dd>{item.fields.writ_number}</dd>
           </div>
         )}
         {item.fields.purpose && (

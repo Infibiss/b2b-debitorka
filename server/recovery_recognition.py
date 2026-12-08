@@ -31,7 +31,9 @@ KIND_LABELS = {
     'payment_order': 'Платёжное поручение', 'order_cancel': 'Определение об отмене приказа', 'court_order': 'Судебный приказ',
     'return': 'Определение о возвращении', 'without_motion': 'Определение об оставлении без движения', 'refusal': 'Отказ в принятии заявления',
     'acceptance': 'Определение о принятии иска', 'decision': 'Решение суда', 'writ': 'Исполнительный лист', 'unknown': 'Документ не определён',
+    'ip_opened': 'Постановление о возбуждении ИП', 'ip_ended': 'Постановление об окончании ИП', 'ip_refused': 'Отказ в возбуждении ИП',
 }
+FSSP_KINDS = ('ip_opened', 'ip_ended', 'ip_refused')
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS recovery_recognitions (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), filename TEXT NOT NULL, content_base64 TEXT NOT NULL,
@@ -53,6 +55,15 @@ def classify(text):
     court_header = re.search(r'арбитражн\w*\s+суд|районн\w*\s+суд|городск\w*\s+суд|мирово\w*\s+суд|именем\s+российской', low[:500])
     if re.search(r'плат[её]жное\s+поручение', low[:400]) and not court_header:
         return 'payment_order'
+    # Bailiffs' orders name the writ too, so they are recognised before it.
+    head = low[:1500]
+    if re.search(r'постановлени\w*\s+о\s+возбуждении\s+исполнительного\s+производства', head):
+        return 'ip_opened'
+    # «об окончании исполнительного производства» or «об окончании и возвращении ИД взыскателю».
+    if re.search(r'постановлени\w*\s+об?\s+окончании\s+(исполнительного\s+производства|и\s+возвращении)', head):
+        return 'ip_ended'
+    if re.search(r'постановлени\w*\s+об?\s+отказе\s+в\s+возбуждении\s+исполнительного\s+производства', head):
+        return 'ip_refused'
     if re.search(r'об?\s+отмене\s+судебного\s+приказа', low):
         return 'order_cancel'
     if re.search(r'исполнительный\s+лист\b', low[:600]):
@@ -102,6 +113,8 @@ def extract_fields(text, kind):
     fields = dict(case_number=case_number(body), act_on=first_date(body), inns=sorted(set(re.findall(r'ИНН[:\s№]*(\d{12}|\d{10})\b', body))), amount=None, reference='', court='', purpose='')
     court = re.search(r'Арбитражн\w+ суд\w*[^\n,.;]{0,70}', body)
     fields['court'] = court[0].strip() if court else ''
+    if kind in FSSP_KINDS:
+        return fields | fssp_fields(body)
     if kind == 'payment_order':
         number = re.search(r'поручение\s*(?:№|N)\s*(\d{1,10})', body, re.I)
         amount = re.search(r'Сумма\s*:?\s*(\d[\d\s ]*(?:[.,-]\d{2})?)', body)
@@ -116,8 +129,36 @@ def extract_fields(text, kind):
     return fields
 
 
+def fssp_fields(body):
+    """Proceedings number, writ, office and bailiff from an order of the bailiffs (АИС ФССП layout)."""
+    ip = re.search(r'\b(\d{1,9}\s?/\s?\d{2}\s?/\s?\d{5}\s?-\s?ИП)\b', body)
+    writ = re.search(r'\b(ФС|ВС|ФСС)\s*(?:№|N)?\s*(\d{9})\b', body)
+    officer = re.search(r'[Сс]удебн\w+\s+пристав\w*-исполнител\w*\s+(.{10,260}?)\s*,?\s*рассмотрев', body, re.S)
+    office, bailiff = '', ''
+    if officer:
+        text = ' '.join(officer[1].split())
+        person = re.search(r'([А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s?[А-ЯЁ]\.|[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:вич|вна|ична|ич))\s*$', text)
+        if person:
+            bailiff, office = person[1], text[:person.start()].strip(' ,')
+        else:
+            office = text
+    amount = re.search(r'(?:сумм\w*\s+(?:долга|задолженности)|задолженност\w*\s+в\s+размере)\s*:?\s*(\d[\d\s ]{0,16}(?:[.,]\d{1,2})?)\s*(?:р\.|руб|₽)', body, re.I)
+    on = re.match(r'\s*(?:\S+\s+){0,12}?(\d{2}\.\d{2}\.\d{4})', body[re.search(r'производства', body).end():] if re.search(r'производства', body) else body)
+    result = dict(reference=re.sub(r'\s', '', ip[1]) if ip else '', writ_number=f'{writ[1]} № {writ[2]}' if writ else '', fssp_office=office[:200], bailiff=bailiff)
+    if amount:
+        result['amount'] = kopeks(amount[1].strip())
+    if on:
+        result['act_on'] = first_date(on[1])
+    return result
+
+
 def match_debtor(fields, debtors):
-    """Case number is decisive; a tax number counts only when it points to one debtor."""
+    """Case number is decisive, then the writ; a tax number counts only when it points to one debtor."""
+    if fields.get('writ_number'):
+        digits = re.sub(r'\D', '', fields['writ_number'])
+        for item in debtors:
+            if item.get('writ_number') and re.sub(r'\D', '', item['writ_number']).endswith(digits):
+                return item
     if fields['case_number']:
         for item in debtors:
             if item['case_number'] and case_number(item['case_number']) == fields['case_number']:
@@ -141,6 +182,10 @@ def suggest_action(kind, status, text='', amount=None, duty=None, purpose=''):
         return table[kind][1] if status == table[kind][0] else None
     if kind == 'without_motion':
         return 'without_motion' if status in ('filed', 'hearing') else None
+    if kind == 'ip_opened':
+        return 'ip_opened' if status == 'sent_fssp' else None
+    if kind == 'ip_ended':
+        return 'ip_ended' if status in ('sent_fssp', 'ip_opened') else None
     if kind in ('return', 'refusal'):
         return 'court_returned' if status in ('filed', 'without_motion') else None
     return None
@@ -269,7 +314,14 @@ def add_routes(router, ctx):
                 sent = dict(action=data.action, note=note, reference=data.reference or fields.get('reference') or row['filename'][:100], case_number=data.case_number, act_on=on_date)
                 sent = {name: value for name, value in sent.items() if name == 'action' or name in rules.ACTIONS[data.action][3] or name == 'note'}
                 apply_action(c, tenant, data.debtor_id, ActionInput(**sent), user['id'], user['name'], user['role'])
-            c.execute('INSERT INTO recovery_register VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                      (f.uid(), tenant, data.debtor_id, 'court_event', str(on_date), KIND_LABELS[row['kind']], data.case_number or data.reference, fields.get('amount'), '', row['filename'][:200], user['id'], ctx.now()))
+            if row['kind'] in FSSP_KINDS:
+                # Proceedings live in their own register section: office, number, bailiff.
+                note = ', '.join(filter(None, (KIND_LABELS[row['kind']], fields.get('bailiff') and 'СПИ ' + fields['bailiff'], row['filename'][:120])))
+                c.execute('INSERT INTO recovery_register VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                          (f.uid(), tenant, data.debtor_id, 'enforcement_case', str(on_date), (fields.get('fssp_office') or KIND_LABELS[row['kind']])[:200],
+                           data.reference or fields.get('reference') or '', fields.get('amount'), KIND_LABELS[row['kind']], note[:500], user['id'], ctx.now()))
+            else:
+                c.execute('INSERT INTO recovery_register VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                          (f.uid(), tenant, data.debtor_id, 'court_event', str(on_date), KIND_LABELS[row['kind']], data.case_number or data.reference, fields.get('amount'), '', row['filename'][:200], user['id'], ctx.now()))
             c.execute("UPDATE recovery_recognitions SET status='applied',debtor_id=?,action=?,applied_at=? WHERE id=?", (data.debtor_id, data.action or None, ctx.now(), key))
         return dict(ok=True)
