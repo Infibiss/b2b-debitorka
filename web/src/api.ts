@@ -161,3 +161,21 @@ export const dateText = (value: string) =>
 export const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' });
 export const toKopeks = (value: string) =>
   Math.round(Number(value.replace(/\s/g, '').replace(',', '.')) * 100);
+
+const reported = new Set<string>();
+/** A script error in the workspace reaches the team's monitoring once per page load, without page data. */
+export function reportClientError(message: string, source = '', line = 0) {
+  if (!csrf || reported.size >= 5 || reported.has(message)) return;
+  reported.add(message);
+  void fetch('/api/monitoring/client-error', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    body: JSON.stringify({
+      message: message.slice(0, 300),
+      source: source.slice(0, 300),
+      line: Math.max(0, Math.floor(line) || 0),
+      page: new URLSearchParams(location.search).get('section') ?? '',
+    }),
+  }).catch(() => undefined);
+}

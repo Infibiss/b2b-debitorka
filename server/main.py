@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import audit
+from . import audit, monitoring
 from .validation_messages import russian
 from .account_help import email_confirmed, queue_confirmation, recovery_configured
 from starlette.concurrency import run_in_threadpool
@@ -253,7 +253,7 @@ def create_session(connection, user, config, status=200):
 
 
 # A viewer only looks, but still signs out, changes their own password and switches organisation.
-VIEWER_WRITES = ('/api/auth/logout', '/api/auth/password', '/api/auth/confirm-email/send')
+VIEWER_WRITES = ('/api/auth/logout', '/api/auth/password', '/api/auth/confirm-email/send', '/api/monitoring/client-error')
 
 
 def get_user(request: Request):
@@ -364,6 +364,7 @@ def create_app():
         Neither the error text nor the request body is shown to the client."""
         code = secrets.token_hex(4).upper()
         logging.getLogger("mandato").error("Error %s on %s %s", code, request.method, request.url.path, exc_info=error)
+        await run_in_threadpool(monitoring.server_error, config, request, error, code)
         support = os.getenv("SUPPORT_EMAIL", "").strip()
         where = f"Напишите на {support} и укажите код {code}." if support else f"Если повторится, сообщите в поддержку код {code}."
         return JSONResponse({"detail": f"Сбой на сервере. {where}", "code": code}, status_code=500)
@@ -783,7 +784,7 @@ def create_app():
                           invoice_row=invoice_row, invoice_view=invoice_view, identifier=identifier,
                           now=now, problem=problem, settings_view=settings_view, contactable=contactable)
     application.include_router(finance.create_router(ctx))
-    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "audit", "org_documents", "demo"):
+    for module_name in ("legal", "agent", "accounting_import", "portfolio", "integrations", "forecasting", "negotiation", "partner", "workflow", "yandex_services", "account_help", "commercial", "recovery", "financing", "organizations", "audit", "org_documents", "demo", "monitoring"):
         try:
             module = importlib.import_module("server." + module_name)
         except ModuleNotFoundError as error:

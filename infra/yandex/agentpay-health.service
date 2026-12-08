@@ -1,0 +1,17 @@
+[Unit]
+Description=Mandato server health check with Telegram alerts
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/agentpay-cd/health_check.py
+StateDirectory=agentpay-health
+StateDirectoryMode=0700
+TimeoutStartSec=5min
+Nice=10
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal

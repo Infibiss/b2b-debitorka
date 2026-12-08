@@ -1,0 +1,51 @@
+name: Uptime
+
+# An outside check: if the whole VM is down, its own health timer cannot report it.
+# Alerts only on a change (up -> down, down -> up), so a long outage is one message, not one per run.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the site
+        id: site
+        run: |
+          for attempt in 1 2 3; do
+            if curl -fsS --max-time 20 https://mandato.ru/api/health | grep -q '"status":"ok"'; then
+              echo "up=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sleep 20
+          done
+          echo "up=false" >> "$GITHUB_OUTPUT"
+      - name: Tell the team when the state changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          UP: ${{ steps.site.outputs.up }}
+        run: |
+          previous=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/uptime.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "success"')
+          was_up=$([ "$previous" = "success" ] && echo true || echo false)
+          if [ "$UP" = "$was_up" ]; then echo "No change (up=$UP)"; else
+            text=$([ "$UP" = "true" ] && echo "Mandato · сайт снова отвечает" || echo "Mandato · сайт mandato.ru не отвечает (проверка извне, 3 попытки)")
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              body=$(jq -n --arg chat "$TELEGRAM_CHAT_ID" --arg text "$text" --arg thread "$TELEGRAM_THREAD_ID" \
+                '{chat_id: $chat, text: $text} + (if $thread != "" then {message_thread_id: ($thread|tonumber)} else {} end)')
+              curl -fsS --max-time 20 -H 'Content-Type: application/json' -d "$body" "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" > /dev/null || echo "Telegram not delivered"
+            else echo "$text (Telegram secrets not set)"; fi
+          fi
+          [ "$UP" = "true" ]

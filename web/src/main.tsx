@@ -23,6 +23,16 @@ void loadLanguage().then(async () => {
     }
     return;
   }
+  // Script errors in the workspace go to the team; refused requests (ApiError) are expected and stay out.
+  const { ApiError, reportClientError } = await import('./api');
+  window.addEventListener('error', (event) =>
+    reportClientError(event.message || 'Script error', event.filename, event.lineno)
+  );
+  window.addEventListener('unhandledrejection', (event) => {
+    if (event.reason instanceof ApiError) return;
+    const reason = event.reason as { message?: string } | undefined;
+    reportClientError('Unhandled: ' + (reason?.message ?? String(event.reason)));
+  });
   const root = createRoot(container);
   const Workspace = lazy(async () => {
     const [{ Workspace }] = await Promise.all([
