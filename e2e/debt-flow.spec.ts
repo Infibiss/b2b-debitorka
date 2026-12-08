@@ -267,6 +267,21 @@ test('CSV import previews invalid data, accepts valid rows, and avoids duplicate
   await expect(page.getByText(/повтор|дубликат|уже существует/i).first()).toBeVisible();
 });
 
+test('a register with writ columns starts those debtors at the writ stage', async ({ page }) => {
+  await register(page);
+  await openRegistry(page);
+  await page.getByRole('button', { name: 'Загрузить реестр', exact: true }).first().click();
+  await page.locator('input[type="file"]').setInputFiles('e2e/fixtures/writs.csv');
+  await expect(page.getByText('с исполнительным листом: 1')).toBeVisible();
+  await page.getByRole('button', { name: /^Импортировать/ }).click();
+  await expect(
+    page.getByText('Реестр загружен. Должников с исполнительным листом: 1')
+  ).toBeVisible();
+  await page.goto('/app?section=debtors&stage=enforcement');
+  await expect(page.getByRole('button', { name: 'ООО Запад' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ООО Юг' })).toHaveCount(0);
+});
+
 test('bank allocation, correction and partial promise preserve cash and debt', async ({
   page,
 }, info) => {

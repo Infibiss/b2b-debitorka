@@ -117,3 +117,45 @@ def test_damaged_or_old_excel_is_a_clear_error(make_client):
     for value in ('not-base64', 'UEsDBA=='):
         result = client.post('/api/invoices/import/preview', json={'content': value, 'format': 'xlsx'})
         assert result.status_code == 200 and result.json()['items'] == [] and result.json()['errors']
+
+
+WRIT_HEADERS = ['Контрагент', 'ИНН', 'Номер счёта', 'Дата счёта', 'Срок оплаты', 'Сумма', 'Номер исполнительного листа', 'Дата листа',
+                'Номер дела', 'Дата вступления в силу', 'Сумма по исполнительному листу']
+
+
+def writ_register(*rows):
+    return workbook([WRIT_HEADERS, *rows])
+
+
+def test_writ_columns_are_recognised_next_to_invoice_dates_and_numbers(make_client):
+    from server.register_import import suggest
+    mapping = suggest(WRIT_HEADERS)
+    assert mapping['number'] == 2 and mapping['issued_on'] == 3 and mapping['amount'] == 5
+    assert [mapping[key] for key in ('writ_number', 'writ_on', 'case_number', 'in_force_on', 'award_amount')] == [6, 7, 8, 9, 10]
+
+
+def test_invoices_of_one_writ_start_as_one_case_at_the_writ_stage(make_client):
+    client = make_client('writs@example.ru')
+    writ = ['ФС 012345678', datetime(2026, 8, 20), 'А40-123/2026', datetime(2026, 8, 10)]
+    content = writ_register(
+        ['ООО Берёзка', '7701234567', 'СЧ-1', datetime(2026, 3, 1), datetime(2026, 3, 15), 100000, *writ, 250000],
+        ['ООО Берёзка', '7701234567', 'СЧ-2', datetime(2026, 4, 1), datetime(2026, 4, 15), 120000, *writ, 250000],
+        ['ООО Ромашка', '7702345678', 'Р-9', datetime(2026, 5, 1), datetime(2026, 5, 15), 50000, None, None, None, None, None],
+    )
+    preview = client.post('/api/invoices/import/preview', json={'content': content, 'format': 'xlsx'}).json()
+    assert preview['writ_count'] == 2 and not preview['errors']
+    result = client.post('/api/invoices/import', json={'content': content, 'format': 'xlsx', 'mapping': preview['mapping']}).json()
+    assert result == {'imported': 3, 'skipped': 0, 'writs': 1, 'writ_errors': []}
+    debtors = {item['name']: item for item in client.get('/api/recovery/debtors').json()['items']}
+    card = client.get(f"/api/recovery/debtors/{debtors['ООО Берёзка']['id']}").json()
+    # One writ, one case: both invoices, the writ's total written on each row is the award.
+    assert card['status'] == 'writ_received' and len(card['cases']) == 1 and len(card['invoice_ids']) == 2
+    assert card['award']['total'] == 25_000_000 and card['writ_number'] == 'ФС 012345678'
+    assert client.get(f"/api/recovery/debtors/{debtors['ООО Ромашка']['id']}").json()['status'] == 'new'
+
+
+def test_writ_row_without_its_dates_is_refused(make_client):
+    client = make_client('writs-bad@example.ru')
+    content = writ_register(['ООО Берёзка', '7701234567', 'СЧ-1', datetime(2026, 3, 1), datetime(2026, 3, 15), 100000, 'ФС 1', None, 'А40-1/2026', None, None])
+    preview = client.post('/api/invoices/import/preview', json={'content': content, 'format': 'xlsx'}).json()
+    assert preview['errors'] and 'Для исполнительного листа заполните' in preview['errors'][0]['message']

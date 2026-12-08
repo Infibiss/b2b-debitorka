@@ -15,15 +15,25 @@ from typing import Literal
 from pydantic import Field, StrictInt
 
 from .accounting_import import read_xlsx
-from .csv_import import HEADERS, REQUIRED, convert_row, header_key
+from .business_time import business_today
+from .csv_import import HEADERS, REQUIRED, convert_row, header_key, parse_date, rubles_to_kopeks
 from .models import Input
 
-FIELDS = ('company', 'inn', 'email', 'number', 'issued_on', 'due_on', 'amount', 'paid_amount', 'balance', 'notes', 'currency')
+# A register of debts already won in court carries the writ: those invoices start at the writ stage.
+WRIT_FIELDS = ('writ_number', 'writ_on', 'case_number', 'in_force_on', 'award_amount')
+FIELDS = ('company', 'inn', 'email', 'number', 'issued_on', 'due_on', 'amount', 'paid_amount', 'balance', 'notes', 'currency') + WRIT_FIELDS
 LABELS = {'company': 'Контрагент', 'inn': 'ИНН', 'email': 'Email', 'number': 'Номер счёта', 'issued_on': 'Дата счёта',
           'due_on': 'Срок оплаты', 'amount': 'Сумма', 'paid_amount': 'Оплачено', 'balance': 'Остаток', 'notes': 'Примечание',
-          'currency': 'Валюта'}
+          'currency': 'Валюта', 'writ_number': 'Номер исполнительного листа', 'writ_on': 'Дата листа', 'case_number': 'Номер дела',
+          'in_force_on': 'Решение вступило в силу', 'award_amount': 'Присуждено'}
 # Checked in order; the first field whose word occurs in a header wins.
 SYNONYMS = (
+    # Writ columns go first: their headers also contain «дата», «номер» and «сумма».
+    ('writ_on', ('дата листа', 'дата исполнительного', 'лист выдан', 'дата выдачи листа')),
+    ('in_force_on', ('вступ', 'законную силу')),
+    ('award_amount', ('присужд', 'по решению', 'по листу', 'по исполнительному')),
+    ('writ_number', ('исполнительн', 'номер листа', '№ листа', 'writ')),
+    ('case_number', ('номер дела', '№ дела', 'дело №', 'номер судебного дела', 'case number')),
     ('inn', ('инн', 'inn')),
     ('email', ('email', 'e-mail', 'почта')),
     ('due_on', ('срок', 'оплатить до', 'due')),
@@ -138,8 +148,29 @@ def explicit_mapping(mapping, headers):
     return dict(mapping)
 
 
-def convert(rows, header_index, mapping):
+def writ_of(cells):
+    """The writ named in a row, or None; ValueError says what is missing or wrong."""
+    if not any(cells.values()):
+        return None
+    if not cells.get('writ_number'):
+        raise ValueError('Укажите номер исполнительного листа')
+    missing = [LABELS[key] for key in ('writ_on', 'case_number', 'in_force_on') if not cells.get(key)]
+    if missing:
+        raise ValueError('Для исполнительного листа заполните: ' + ', '.join(missing))
+    writ_on, in_force_on = parse_date(cells['writ_on']), parse_date(cells['in_force_on'])
+    if writ_on > str(business_today()) or in_force_on > str(business_today()):
+        raise ValueError('Даты листа и вступления в силу не могут быть в будущем')
+    if in_force_on > writ_on:
+        raise ValueError('Лист выдаётся после вступления решения в силу: проверьте даты')
+    award = rubles_to_kopeks(cells['award_amount']) if cells.get('award_amount') else None
+    if award == 0:
+        raise ValueError('Присуждённая сумма должна быть больше нуля')
+    return dict(writ_number=cells['writ_number'][:100], writ_on=writ_on, case_number=cells['case_number'][:100], in_force_on=in_force_on, award_amount=award)
+
+
+def convert(rows, header_index, mapping, writs=None):
     items, errors = [], []
+    writs = [] if writs is None else writs
     for index in range(header_index + 1, len(rows)):
         line, row = index + 1, rows[index]
         if not any(str(value).strip() for value in row):
@@ -156,7 +187,9 @@ def convert(rows, header_index, mapping):
             if field in cells and not cells[field]:
                 del cells[field]
         try:
+            writ = writ_of({key: cells.pop(key) for key in WRIT_FIELDS if key in cells})
             items.append(convert_row(cells))
+            writs.append(writ)
         except ValueError as error:
             errors.append({'row': line, 'message': str(error)})
     return items, errors
@@ -175,7 +208,7 @@ def save_profile(connection, tenant_id, parsed, actor_id, stamp):
 
 def parse_register(connection, tenant_id, data):
     """Preview of a register file: items, row errors and how its columns were read."""
-    result = dict(items=[], errors=[], columns=[], mapping={}, header_row=1, sheets=[], sheet=data.sheet,
+    result = dict(items=[], errors=[], writs=[], columns=[], mapping={}, header_row=1, sheets=[], sheet=data.sheet,
                   mapping_required=False, profile_applied=False, signature='')
     try:
         rows, result['sheets'] = table_rows(data)
@@ -215,7 +248,7 @@ def parse_register(connection, tenant_id, data):
         result['mapping_required'] = True
         result['errors'] = [{'row': header_index + 1, 'message': 'Выберите столбцы: ' + ', '.join(LABELS[field] for field in missing)}]
         return result
-    result['items'], result['errors'] = convert(rows, header_index, mapping)
+    result['items'], result['errors'] = convert(rows, header_index, mapping, result['writs'])
     if not result['items'] and not result['errors']:
         result['errors'] = [{'row': header_index + 2, 'message': 'Нет счетов'}]
     return result

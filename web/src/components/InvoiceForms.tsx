@@ -112,6 +112,7 @@ type RegisterPreview = {
   sheet: string | null;
   mapping_required: boolean;
   profile_applied: boolean;
+  writ_count?: number;
 };
 const registerFields = [
   'company',
@@ -124,6 +125,11 @@ const registerFields = [
   'paid_amount',
   'balance',
   'notes',
+  'writ_number',
+  'writ_on',
+  'case_number',
+  'in_force_on',
+  'award_amount',
 ];
 const requiredFields = new Set(['company', 'number', 'issued_on', 'due_on', 'amount']);
 function fieldLabel(key: string) {
@@ -140,6 +146,11 @@ function fieldLabel(key: string) {
       balance: t('Остаток'),
       notes: t('Примечание'),
       currency: t('Валюта'),
+      writ_number: t('Номер исполнительного листа'),
+      writ_on: t('Дата листа'),
+      case_number: t('Номер дела'),
+      in_force_on: t('Решение вступило в силу'),
+      award_amount: t('Присуждено'),
     } as Record<string, string>
   )[key];
 }
@@ -162,7 +173,13 @@ async function readRegister(file: File): Promise<RegisterSource> {
     return { format: 'csv', content: new TextDecoder('windows-1251').decode(buffer) };
   }
 }
-export function ImportInvoices({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function ImportInvoices({
+  onClose,
+  onDone,
+}: {
+  onClose: () => void;
+  onDone: (message?: string, warning?: boolean) => void;
+}) {
   const fileRef = useRef<HTMLInputElement>(null),
     [source, setSource] = useState<RegisterSource | null>(null),
     [options, setOptions] = useState<RegisterOptions>({}),
@@ -221,13 +238,28 @@ export function ImportInvoices({ onClose, onDone }: { onClose: () => void; onDon
     setBusy(true);
     setError('');
     try {
-      const result = await post<{ imported: number; skipped: number }>('/invoices/import', {
+      const result = await post<{
+        imported: number;
+        skipped: number;
+        writs?: number;
+        writ_errors?: { writ_number: string; message: string }[];
+      }>('/invoices/import', {
         ...source,
         sheet: options.sheet ?? null,
         header_row: preview.header_row,
         mapping: preview.mapping,
       });
-      onDone();
+      const failed = result.writ_errors ?? [];
+      onDone(
+        failed.length
+          ? t('Реестр загружен, но не все листы применены: {0}', [
+              failed.map((row) => `${row.writ_number} — ${t(row.message)}`).join('; '),
+            ])
+          : result.writs
+            ? t('Реестр загружен. Должников с исполнительным листом: {0}', [result.writs])
+            : undefined,
+        failed.length > 0
+      );
       if (result.imported === 0) setError(t('Все счета уже существуют.'));
     } catch (e) {
       setError((e as Error).message);
@@ -362,6 +394,9 @@ export function ImportInvoices({ onClose, onDone }: { onClose: () => void; onDon
               <FileSpreadsheet size={15} />
               {preview.items.length} {t('счетов в файле')}
             </span>
+            {(preview.writ_count ?? 0) > 0 && (
+              <span>{t('с исполнительным листом: {0}', [preview.writ_count ?? 0])}</span>
+            )}
             {preview.duplicate_count > 0 && (
               <span className="duplicate-note">
                 {preview.duplicate_count} {t('повторов — пропустим')}

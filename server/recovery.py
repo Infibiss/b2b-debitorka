@@ -711,6 +711,33 @@ def adopt_history(connection, tenant, debtor_id, case_id, actor_id):
     return legacy
 
 
+def apply_imported_writs(connection, user, entries):
+    """Register rows that already carry a writ: the invoices of one writ become one case at the writ stage.
+
+    The award is the sum of the rows' awards (a row without one counts its balance), unless several rows repeat
+    the same figure: then it is the writ's total, written on each row.
+    """
+    tenant, groups, stamp = user['tenant_id'], {}, f.timestamp()
+    for invoice, writ in entries:
+        groups.setdefault((invoice['counterparty_id'], writ['writ_number']), []).append((invoice, writ))
+    applied, errors = 0, []
+    for (debtor_id, number), rows in groups.items():
+        case_id = 'invoice:' + rows[0][0]['id']
+        for invoice, _ in rows:
+            connection.execute('INSERT INTO recovery_court_invoices VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,invoice_id) DO NOTHING', (tenant, invoice['id'], case_id, debtor_id, stamp))
+        awards = [writ['award_amount'] for _, writ in rows]
+        repeated = len(rows) > 1 and None not in awards and len(set(awards)) == 1
+        award = awards[0] if repeated else sum(amount or f.balance(invoice) for (invoice, _), amount in zip(rows, awards))
+        first = rows[0][1]
+        data = ActionInput(action='writ_in_hand', reference=number, writ_on=first['writ_on'], act_on=first['in_force_on'], case_number=first['case_number'], award_amount=award)
+        try:
+            apply_action(connection, tenant, debtor_id, data, user['id'], user['name'], user['role'], case_id=case_id)
+            applied += 1
+        except HTTPException as error:
+            errors.append(dict(writ_number=number, message=str(error.detail)))
+    return dict(writs=applied, writ_errors=errors)
+
+
 def claimable_invoices(invoices, today):
     """Only overdue unpaid invoices are claimed: one not yet due would be refused by the court and cost duty."""
     return [item for item in invoices if item['balance'] > 0 and item['due_on'] < str(today)]

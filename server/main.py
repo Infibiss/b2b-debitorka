@@ -542,6 +542,7 @@ def create_app():
             parsed = parse_register(connection, user["tenant_id"], data)
             changes = preview_changes(connection, user["tenant_id"], parsed["items"]) if not parsed["errors"] else []
         parsed.pop("signature")
+        parsed["writ_count"] = sum(1 for item in parsed.pop("writs") if item)
         return parsed | {"duplicate_count": sum(c["action"] != "create" for c in changes), "changes": changes}
 
     @application.post("/api/invoices/import")
@@ -557,14 +558,19 @@ def create_app():
             changes = preview_changes(connection, user["tenant_id"], items)
             if any(change["action"] in ("update", "conflict") for change in changes):
                 problem(409, "Источник содержит изменения или конфликты. Выполните сверку и явно согласуйте изменения")
-            for change in changes:
+            writs = []
+            for change, writ in zip(changes, parsed["writs"]):
                 if change["action"] == "skip": skipped += 1
                 else:
-                    insert_invoice(connection, user["tenant_id"], change["after"])
+                    row = insert_invoice(connection, user["tenant_id"], change["after"])
                     imported += 1
+                    if writ:
+                        writs.append((row, writ))
+            from .recovery import apply_imported_writs
+            writ_result = apply_imported_writs(connection, user, writs)
             if data.mapping is not None:
                 save_profile(connection, user["tenant_id"], parsed, user["id"], now())
-        return {"imported": imported, "skipped": skipped}
+        return {"imported": imported, "skipped": skipped} | (writ_result if writs else {})
 
     @application.get("/api/invoices/{invoice_id}")
     def invoice_detail(invoice_id: str, user=Depends(get_user)):

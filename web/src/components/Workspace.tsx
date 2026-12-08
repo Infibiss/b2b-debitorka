@@ -249,10 +249,10 @@ export function Workspace() {
     ) : (
       <Auth onSession={acceptSession} />
     );
-  const done = () => {
+  const done = (message?: string, warning = false) => {
     setModal(null);
     void refresh();
-    notify(modal === 'import' ? t('Реестр загружен') : t('Счёт добавлен'));
+    notify(message ?? (modal === 'import' ? t('Реестр загружен') : t('Счёт добавлен')), warning);
   };
   function goTo(target: string) {
     const [where, filter] = target.split('|');
