@@ -234,6 +234,15 @@ class DocumentInput(Input):
     kind: str = Field(min_length=1, max_length=100)
 
 
+class PreviewInput(Input):
+    """Unsaved template text tried on one debtor; nothing is stored."""
+    debtor_id: str = Field(min_length=1, max_length=64)
+    case_id: str | None = Field(default=None, max_length=64)
+    heading: str = Field(default='', max_length=300)
+    address: str = Field(default='', max_length=2000)
+    body: str = Field(min_length=1, max_length=20000)
+
+
 class TemplateInput(Input):
     body: str = Field(min_length=20, max_length=20000)
 
@@ -1185,6 +1194,21 @@ def create_router(ctx):
     def template_list(user=Depends(ctx.get_user)):
         with ctx.database(ctx.config) as c:
             return dict(items=[dict(kind=kind, title=item['title'], stage=item['stage'], body=load_template(c, user['tenant_id'], kind)['body'], default_body=item['body']) for kind, item in templates.DEFAULTS.items()], variables=templates.VARIABLES)
+
+    @router.post('/templates/preview')
+    def template_preview(data: PreviewInput, user=Depends(ctx.get_user)):
+        """Fill the text being edited with one debtor's data, so the author sees the result before saving."""
+        unknown = templates.unknown_variables(data.heading + data.address + data.body)
+        if unknown:
+            ctx.problem(422, 'Неизвестные переменные: ' + ', '.join(unknown))
+        tenant = user['tenant_id']
+        with ctx.database(ctx.config) as c:
+            view, context = load_view(c, tenant, data.debtor_id, data.case_id)
+            values, _ = document_values(view, context['organization'])
+        template = dict(heading=data.heading, address=data.address, body=data.body)
+        missing = templates.missing_variables(template, values)
+        return dict(heading=templates.render(data.heading, values), address=templates.render(data.address, values), body=templates.render(data.body, values),
+                    missing=[dict(key=key, label=templates.VARIABLES[key]) for key in missing])
 
     @router.put('/templates/{kind}')
     def template_save(kind: str, data: TemplateInput, user=Depends(ctx.get_user)):

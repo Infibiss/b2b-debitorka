@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, del, money, post, put, toKopeks } from '../../api';
 import { t } from '../../i18n';
+import { useLeaveGuard } from '../../navigation';
 import type { FinancingRequest, Meta, Notify } from './types';
 import { ReportSchedules } from './ReportSchedules';
 import { VariablePicker } from './VariablePicker';
@@ -462,10 +463,93 @@ const stageTitles: Record<string, string> = {
   enforcement: t('Исполнение'),
 };
 const blankCustom = { title: '', stage: 'pretrial', heading: '', address: '', body: '' };
+type CustomDraft = typeof blankCustom & { id?: string };
+const UNSAVED = t('Изменения в шаблоне не сохранены. Уйти без сохранения?');
 
-function CustomTemplates({ notify }: { notify: Notify }) {
+type Preview = {
+  heading: string;
+  address: string;
+  body: string;
+  missing: { key: string; label: string }[];
+};
+
+/** Tries the text being edited on one debtor: what the document will say, and what is still empty. */
+function TemplatePreview({
+  text,
+  notify,
+}: {
+  text: { heading?: string; address?: string; body: string };
+  notify: Notify;
+}) {
+  const [debtors, setDebtors] = useState<{ id: string; name: string }[]>([]);
+  const [debtor, setDebtor] = useState('');
+  const [result, setResult] = useState<Preview | null>(null);
+  useEffect(() => {
+    api<{ items: { id: string; name: string; archived: boolean }[] }>('/recovery/debtors')
+      .then((list) => {
+        const open = list.items.filter((item) => !item.archived);
+        setDebtors(open);
+        setDebtor((current) => current || open[0]?.id || '');
+      })
+      .catch(() => setDebtors([]));
+  }, []);
+  useEffect(() => setResult(null), [text.heading, text.address, text.body]);
+  if (!debtors.length) return null;
+  function run() {
+    post<Preview>('/recovery/templates/preview', { debtor_id: debtor, ...text })
+      .then(setResult)
+      .catch((error) => notify((error as Error).message, true));
+  }
+  return (
+    <div className="rc-preview">
+      <div className="rc-preview-bar">
+        <label>
+          {t('Проверить на должнике')}
+          <select value={debtor} onChange={(e) => setDebtor(e.target.value)}>
+            {debtors.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="button button-outline" onClick={run}>
+          {t('Показать документ')}
+        </button>
+      </div>
+      {result && (
+        <div className="rc-preview-result" aria-label={t('Документ с данными должника')}>
+          {result.missing.length > 0 && (
+            <p className="rc-preview-missing">
+              {t('Пусто у этого должника: {0}', [
+                result.missing.map((row) => t(row.label)).join(', '),
+              ])}
+            </p>
+          )}
+          {result.address && <pre className="rc-preview-address">{result.address}</pre>}
+          {result.heading && <strong>{result.heading}</strong>}
+          <pre>{result.body}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CustomTemplates({ meta, notify }: { meta: Meta; notify: Notify }) {
   const [items, setItems] = useState<CustomTemplate[]>([]);
-  const [draft, setDraft] = useState<typeof blankCustom | null>(null);
+  const [draft, setDraft] = useState<CustomDraft | null>(null);
+  const [original, setOriginal] = useState<CustomDraft | null>(null);
+  const bodyField = useRef<HTMLTextAreaElement>(null);
+  const dirty = Boolean(draft && JSON.stringify(draft) !== JSON.stringify(original));
+  useLeaveGuard(dirty ? UNSAVED : null);
+  function edit(next: CustomDraft | null) {
+    setDraft(next);
+    setOriginal(next);
+  }
+  function cancel() {
+    if (dirty && !window.confirm(UNSAVED)) return;
+    edit(null);
+  }
   const load = () =>
     api<{ items: CustomTemplate[] }>('/recovery/custom-templates')
       .then((result) => setItems(result.items))
@@ -475,9 +559,11 @@ function CustomTemplates({ notify }: { notify: Notify }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   function submit(event: FormEvent) {
     event.preventDefault();
-    post('/recovery/custom-templates', draft)
+    if (!draft) return;
+    const { id, ...body } = draft;
+    (id ? put(`/recovery/custom-templates/${id}`, body) : post('/recovery/custom-templates', body))
       .then(() => {
-        setDraft(null);
+        edit(null);
         notify(t('Шаблон сохранён'));
         return load();
       })
@@ -488,7 +574,7 @@ function CustomTemplates({ notify }: { notify: Notify }) {
       <div className="rc-card-head">
         <h2>{t('Мои документы')}</h2>
         {!draft && (
-          <button className="button button-outline" onClick={() => setDraft(blankCustom)}>
+          <button className="button button-outline" onClick={() => edit(blankCustom)}>
             {t('Новый документ')}
           </button>
         )}
@@ -504,16 +590,38 @@ function CustomTemplates({ notify }: { notify: Notify }) {
             <span>
               {row.title} · {stageTitles[row.stage]}
             </span>
-            <button
-              className="wf-text-button"
-              onClick={() =>
-                void del(`/recovery/custom-templates/${row.id}`)
-                  .then(load)
-                  .catch((error) => notify(error.message, true))
-              }
-            >
-              {t('Удалить')}
-            </button>
+            <span className="rc-action-buttons">
+              <button
+                className="wf-text-button"
+                onClick={() => {
+                  if (dirty && !window.confirm(UNSAVED)) return;
+                  edit({
+                    id: row.id,
+                    title: row.title,
+                    stage: row.stage,
+                    heading: row.heading,
+                    address: row.address,
+                    body: row.body,
+                  });
+                }}
+              >
+                {t('Изменить')}
+              </button>
+              <button
+                className="wf-text-button"
+                onClick={() => {
+                  if (!window.confirm(t('Удалить документ «{0}»?', [row.title]))) return;
+                  void del(`/recovery/custom-templates/${row.id}`)
+                    .then(() => {
+                      if (draft?.id === row.id) edit(null);
+                      return load();
+                    })
+                    .catch((error) => notify(error.message, true));
+                }}
+              >
+                {t('Удалить')}
+              </button>
+            </span>
           </li>
         ))}
       </ul>
@@ -559,15 +667,32 @@ function CustomTemplates({ notify }: { notify: Notify }) {
           <label className="rc-span">
             {t('Текст')}
             <textarea
+              ref={bodyField}
               required
               rows={10}
               value={draft.body}
               onChange={(e) => setDraft({ ...draft, body: e.target.value })}
             />
           </label>
+          <div className="rc-span">
+            <VariablePicker
+              variables={meta.variables}
+              target={bodyField}
+              value={draft.body}
+              onChange={(body) => setDraft({ ...draft, body })}
+            />
+          </div>
+          <div className="rc-span">
+            <TemplatePreview
+              text={{ heading: draft.heading, address: draft.address, body: draft.body }}
+              notify={notify}
+            />
+          </div>
           <div className="rc-action-buttons rc-span">
-            <button className="button button-dark">{t('Сохранить')}</button>
-            <button type="button" className="button button-outline" onClick={() => setDraft(null)}>
+            <button className="button button-dark">
+              {draft.id ? t('Сохранить изменения') : t('Сохранить')}
+            </button>
+            <button type="button" className="button button-outline" onClick={cancel}>
               {t('Отмена')}
             </button>
           </div>
@@ -593,6 +718,12 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
     void load();
   }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = items.find((row) => row.kind === kind);
+  const dirty = Boolean(current && body !== current.body);
+  useLeaveGuard(dirty ? UNSAVED : null);
+  function choose(next: string) {
+    if (next === kind || (dirty && !window.confirm(UNSAVED))) return;
+    setKind(next);
+  }
   return (
     <div className="rc-page">
       <header className="rc-head">
@@ -606,7 +737,7 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
             <button
               key={row.kind}
               className={row.kind === kind ? 'active' : ''}
-              onClick={() => setKind(row.kind)}
+              onClick={() => choose(row.kind)}
             >
               {t(row.title)}
             </button>
@@ -633,7 +764,10 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
               className="button button-dark"
               onClick={() =>
                 put(`/recovery/templates/${kind}`, { body })
-                  .then(() => notify(t('Шаблон сохранён')))
+                  .then(() => {
+                    setItems(items.map((row) => (row.kind === kind ? { ...row, body } : row)));
+                    notify(t('Шаблон сохранён'));
+                  })
                   .catch((error) => notify(error.message, true))
               }
             >
@@ -647,10 +781,12 @@ export function TemplatesDesk({ meta, notify }: { meta: Meta; notify: Notify }) 
                 {t('Вернуть исходный')}
               </button>
             )}
+            {dirty && <span className="rc-muted">{t('Есть несохранённые изменения')}</span>}
           </div>
+          <TemplatePreview text={{ body }} notify={notify} />
         </section>
       </div>
-      <CustomTemplates notify={notify} />
+      <CustomTemplates meta={meta} notify={notify} />
     </div>
   );
 }

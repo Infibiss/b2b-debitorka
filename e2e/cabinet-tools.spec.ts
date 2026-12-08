@@ -161,6 +161,46 @@ test('a click on a home chart opens the debtor list with that filter', async ({ 
   await expect(page.getByRole('button', { name: 'ООО Север' })).toHaveCount(0);
 });
 
+test('a template is tried on a debtor, own documents are edited, unsaved text is kept', async ({
+  page,
+}) => {
+  await signUp(page);
+  await addInvoice(page);
+  await navigate(page, 'Шаблоны');
+  const editor = page.locator('.rc-template-editor');
+  const text = editor.getByLabel('Текст шаблона');
+  await expect(text).not.toHaveValue('');
+  await text.fill('Долг {{principal}} руб., дело {{case_number}}');
+  await expect(editor).toContainText('Есть несохранённые изменения');
+  await editor.getByRole('button', { name: 'Показать документ' }).click();
+  const preview = editor.getByLabel('Документ с данными должника');
+  await expect(preview).toContainText('Пусто у этого должника: Номер дела');
+  await expect(preview).not.toContainText('{{');
+  // Leaving with unsaved text asks first; declining keeps the text.
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('navigation', { name: 'Шаблоны' }).getByRole('button').nth(1).click();
+  await expect(text).toHaveValue('Долг {{principal}} руб., дело {{case_number}}');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await navigate(page, 'Главная');
+  await expect(page.getByRole('heading', { name: 'Шаблоны документов' })).toBeVisible();
+
+  const own = page.locator('.rc-card').filter({ hasText: 'Мои документы' });
+  await own.getByRole('button', { name: 'Новый документ' }).click();
+  await own.getByLabel('Название').fill('Письмо директору');
+  await own.getByLabel('Заголовок документа').fill('ПИСЬМО');
+  await own.getByLabel('Текст', { exact: true }).fill('Уважаемый {{debtor.name}}');
+  await own.getByRole('button', { name: 'Показать документ' }).click();
+  await expect(own.getByLabel('Документ с данными должника')).toContainText('Уважаемый ООО Север');
+  await own.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(own.locator('.rc-documents')).toContainText('Письмо директору');
+  await own.getByRole('button', { name: 'Изменить' }).click();
+  await expect(own.getByLabel('Название')).toHaveValue('Письмо директору');
+  await own.getByLabel('Название').fill('Письмо собственнику');
+  await own.getByRole('button', { name: 'Сохранить изменения' }).click();
+  await expect(own.locator('.rc-documents')).toContainText('Письмо собственнику');
+  await expect(own.locator('.rc-documents li')).toHaveCount(1);
+});
+
 test('the workspace fits every width without sideways scrolling', async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page);

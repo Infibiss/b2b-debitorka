@@ -1,4 +1,23 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
+
+// Screens with unsaved edits register a question; leaving through the app or closing the tab asks it.
+const leaveGuards = new Set<() => string | null>();
+export function useLeaveGuard(message: string | null) {
+  useEffect(() => {
+    if (!message) return;
+    const guard = () => message;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    leaveGuards.add(guard);
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      leaveGuards.delete(guard);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [message]);
+}
 
 const subscribe = (callback: () => void) => {
   window.addEventListener('popstate', callback);
@@ -39,6 +58,10 @@ export function navigate(values: Record<string, string | null>, replace = false)
     else url.searchParams.delete(key);
   }
   if (url.href === location.href) return;
+  for (const guard of leaveGuards) {
+    const question = guard();
+    if (question && !window.confirm(question)) return;
+  }
   const filePending = Array.from(
     document.querySelectorAll<HTMLInputElement>('form input[type=file]')
   ).some((input) => input.files?.length);

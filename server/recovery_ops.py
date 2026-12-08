@@ -227,6 +227,8 @@ def add_routes(router, ctx):
     def custom_save(key: str, data: CustomTemplateInput, user=Depends(ctx.get_user)):
         manager(user)
         with ctx.database(ctx.config, write=True) as c:
+            if not c.execute('SELECT 1 FROM recovery_custom_templates WHERE id=? AND tenant_id=?', (key, user['tenant_id'])).fetchone():
+                ctx.problem(404, 'Шаблон не найден')
             c.execute('UPDATE recovery_custom_templates SET title=?,stage=?,heading=?,address=?,body=?,updated_by=?,updated_at=? WHERE id=? AND tenant_id=?',
                       (data.title, data.stage, data.heading, data.address, data.body, user['id'], ctx.now(), key, user['tenant_id']))
         return dict(id=key)
