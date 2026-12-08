@@ -293,6 +293,13 @@ def deadlines(state, oldest_due_on, today):
     if state['status'] == 'order_issued' and state.get('act_on'):
         end = date.fromisoformat(state['act_on']) + timedelta(days=ORDER_OBJECTION_DAYS)
         items.append(dict(key='order_objection', label='Срок возражений на приказ', on=str(end), days_left=(end - today).days))
+    if stage_of(state['status']) == COURT:
+        details = state.get('details_json')
+        details = json.loads(details) if isinstance(details, str) else (details or {})
+        if details.get('hearing_on') and details['hearing_on'] >= str(today):
+            label = 'Судебное заседание' + (' в ' + details['hearing_time'] if details.get('hearing_time') else '')
+            on = date.fromisoformat(details['hearing_on'])
+            items.append(dict(key='hearing', label=label, on=str(on), days_left=(on - today).days))
     if stage_of(state['status']) == ENFORCEMENT:
         items += enforcement_deadlines(state, today)
     return items

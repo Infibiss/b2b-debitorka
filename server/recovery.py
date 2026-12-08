@@ -1079,6 +1079,8 @@ def create_router(ctx):
     from . import recovery_ops, recovery_writ
     recovery_ops.add_routes(router, ctx)
     recovery_writ.add_routes(router, ctx)
+    from . import recovery_hearings
+    recovery_hearings.add_routes(router, ctx)
 
     def manager(user):
         if user['role'] != 'manager':

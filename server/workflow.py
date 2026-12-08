@@ -492,6 +492,8 @@ def run_once(config):
     from .recovery import run_automation
     from .recovery_dashboards import run_report_schedules
     run_report_schedules(config)
+    from .recovery_hearings import run_hearing_reminders
+    run_hearing_reminders(config)
     return dict(moved=run_automation(config), scheduled=schedule_jobs(config), sent=dispatch_jobs(config), mailbox=incoming)
 
 

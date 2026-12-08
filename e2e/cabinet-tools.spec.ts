@@ -201,6 +201,16 @@ test('a template is tried on a debtor, own documents are edited, unsaved text is
   await expect(own.locator('.rc-documents li')).toHaveCount(1);
 });
 
+test('a case in court offers the next hearing form', async ({ page }) => {
+  await page.goto('/');
+  expect((await page.request.post('/api/demo')).ok()).toBeTruthy();
+  await page.goto('/app?section=debtors&stage=court');
+  await page.locator('.rc-table button, .rc-debtor-name').first().click();
+  const form = page.locator('.rc-card').filter({ hasText: 'Ближайшее заседание' });
+  await expect(form.getByLabel('Дата заседания')).toBeVisible();
+  await expect(form.getByLabel('Зал, судья')).toBeVisible();
+});
+
 test('the workspace fits every width without sideways scrolling', async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page);

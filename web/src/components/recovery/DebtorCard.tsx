@@ -343,6 +343,81 @@ function DetailsForm({
   );
 }
 
+/** The next court hearing: it joins the case deadlines, and the person responsible gets a reminder by mail. */
+function HearingForm({
+  debtor,
+  notify,
+  onSaved,
+}: {
+  debtor: DebtorDetail;
+  notify: Notify;
+  onSaved: () => void;
+}) {
+  const saved = {
+    on: String(debtor.details.hearing_on ?? ''),
+    time: String(debtor.details.hearing_time ?? ''),
+    place: String(debtor.details.hearing_place ?? ''),
+  };
+  const [form, setForm] = useState(saved);
+  function send(body: { on: string | null; time: string; place: string }, message: string) {
+    post('/recovery/debtors/' + debtor.id + '/hearing' + caseQuery(debtor), body)
+      .then(() => {
+        notify(message);
+        onSaved();
+      })
+      .catch((error) => notify(error.message, true));
+  }
+  return (
+    <form
+      className="rc-details"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send(form, t('Заседание сохранено'));
+      }}
+    >
+      <label>
+        {t('Дата заседания')}
+        <input
+          type="date"
+          required
+          min={today()}
+          value={form.on}
+          onChange={(e) => setForm({ ...form, on: e.target.value })}
+        />
+      </label>
+      <label>
+        {t('Время')}
+        <input
+          type="time"
+          value={form.time}
+          onChange={(e) => setForm({ ...form, time: e.target.value })}
+        />
+      </label>
+      <label className="rc-span">
+        {t('Зал, судья')}
+        <input value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })} />
+      </label>
+      <p className="rc-muted rc-span">
+        {t(
+          'Накануне и в день заседания ответственному придёт письмо, без ответственного — руководителям.'
+        )}
+      </p>
+      <div className="rc-action-buttons rc-span">
+        <button className="button button-outline">{t('Сохранить')}</button>
+        {saved.on && (
+          <button
+            type="button"
+            className="wf-text-button"
+            onClick={() => send({ on: null, time: '', place: '' }, t('Заседание снято'))}
+          >
+            {t('Снять заседание')}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
 function FinancingPanel({
   debtor,
   notify,
@@ -788,6 +863,17 @@ export function DebtorCard({
               </p>
             ))}
           </section>
+          {debtor.stage === 'court' && !debtor.read_only && (
+            <section className="rc-card rc-span">
+              <h2>{t('Ближайшее заседание')}</h2>
+              <HearingForm
+                key={String(debtor.details.hearing_on ?? '')}
+                debtor={debtor}
+                notify={notify}
+                onSaved={() => void load()}
+              />
+            </section>
+          )}
           <section className="rc-card rc-span">
             <h2>{t('Данные для документов')}</h2>
             <DetailsForm debtor={debtor} notify={notify} onSaved={() => void load()} />
