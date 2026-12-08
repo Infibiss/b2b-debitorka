@@ -733,21 +733,76 @@ type Report = {
   by_status: { status: string; label: string; count: number; amount: number }[];
 };
 
+type SavedReport = {
+  id: string;
+  name: string;
+  columns: string[];
+  stage: string;
+  min_days: number;
+  shared: boolean;
+  mine: boolean;
+};
+const reportQuery = (columns: string[], stage: string, minDays: string | number) =>
+  new URLSearchParams({ columns: columns.join(','), stage, min_days: String(minDays || 0) });
+
 function ReportBuilder({ notify }: { notify: Notify }) {
   const [options, setOptions] = useState<{ key: string; label: string }[]>([]);
   const [columns, setColumns] = useState(['name', 'inn', 'stage', 'status', 'balance', 'days']);
   const [stage, setStage] = useState('');
   const [minDays, setMinDays] = useState('0');
+  const [saved, setSaved] = useState<SavedReport[]>([]);
+  const [name, setName] = useState('');
+  const [shared, setShared] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const loadSaved = () =>
+    api<{ items: SavedReport[] }>('/recovery/saved-reports')
+      .then((result) => setSaved(result.items))
+      .catch((error) => notify(error.message, true));
   useEffect(() => {
     api<{ items: { key: string; label: string }[] }>('/recovery/report/columns')
       .then((result) => setOptions(result.items))
       .catch((error) => notify(error.message, true));
-  }, [notify]);
-  const query = new URLSearchParams({
-    columns: columns.join(','),
-    stage,
-    min_days: minDays || '0',
-  });
+    void loadSaved();
+  }, [notify]); // eslint-disable-line react-hooks/exhaustive-deps
+  const query = reportQuery(columns, stage, minDays);
+  const current = saved.find((item) => item.id === openId) ?? null;
+  function open(item: SavedReport) {
+    setOpenId(item.id);
+    setName(item.name);
+    setShared(item.shared);
+    setColumns(item.columns);
+    setStage(item.stage);
+    setMinDays(String(item.min_days));
+  }
+  async function save(asNew: boolean) {
+    const body = {
+      name: name.trim(),
+      columns,
+      stage,
+      min_days: Number(minDays) || 0,
+      shared,
+    };
+    if (!body.name) return notify(t('Укажите название отчёта'), true);
+    if (!columns.length) return notify(t('Выберите хотя бы одну колонку'), true);
+    try {
+      if (current && !asNew) await put(`/recovery/saved-reports/${current.id}`, body);
+      else setOpenId((await post<{ id: string }>('/recovery/saved-reports', body)).id);
+      notify(t('Отчёт сохранён'));
+      await loadSaved();
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+  async function remove(item: SavedReport) {
+    if (!window.confirm(t('Удалить отчёт «{0}»?', [item.name]))) return;
+    try {
+      await del(`/recovery/saved-reports/${item.id}`);
+      if (openId === item.id) setOpenId(null);
+      await loadSaved();
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
   return (
     <section className="rc-card">
       <h2>{t('Свой отчёт')}</h2>
@@ -794,6 +849,74 @@ function ReportBuilder({ notify }: { notify: Notify }) {
           {t('Скачать долг по срокам')}
         </a>
       </div>
+      <div className="rc-saved-form">
+        <label>
+          {t('Название отчёта')}
+          <input
+            value={name}
+            maxLength={120}
+            placeholder={t('Например, «Просрочка больше 60 дней»')}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label className="rc-check">
+          <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+          {t('Видят все сотрудники')}
+        </label>
+        <div className="rc-action-buttons">
+          <button type="button" className="button button-outline" onClick={() => void save(false)}>
+            {current ? t('Сохранить изменения') : t('Сохранить отчёт')}
+          </button>
+          {current && (
+            <button type="button" className="wf-text-button" onClick={() => void save(true)}>
+              {t('Сохранить как новый')}
+            </button>
+          )}
+        </div>
+      </div>
+      {saved.length > 0 && (
+        <div className="rc-saved-list" aria-label={t('Сохранённые отчёты')}>
+          <h3>{t('Сохранённые отчёты')}</h3>
+          <ul className="rc-documents">
+            {saved.map((item) => (
+              <li key={item.id} className={item.id === openId ? 'active' : ''}>
+                <div>
+                  <strong>{item.name}</strong>
+                  <small>
+                    {t('Колонок: {0}', [item.columns.length])}
+                    {item.stage ? ` · ${stageTitles[item.stage] ?? item.stage}` : ''}
+                    {item.min_days ? ` · ${t('от {0} дн.', [item.min_days])}` : ''}
+                    {item.shared ? ` · ${t('для всех')}` : ''}
+                  </small>
+                </div>
+                <div className="rc-action-buttons">
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => open(item)}
+                  >
+                    {t('Открыть')}
+                  </button>
+                  <a
+                    className="button button-outline"
+                    href={`/api/recovery/report/build.csv?${reportQuery(item.columns, item.stage, item.min_days)}`}
+                  >
+                    {t('Скачать')}
+                  </a>
+                  <button
+                    type="button"
+                    className="wf-text-button"
+                    aria-label={t('Удалить отчёт «{0}»', [item.name])}
+                    onClick={() => void remove(item)}
+                  >
+                    {t('Удалить')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

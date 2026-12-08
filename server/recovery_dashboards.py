@@ -31,7 +31,12 @@ CREATE TABLE IF NOT EXISTS recovery_report_schedules (
  min_days INTEGER NOT NULL DEFAULT 0, weekdays_json TEXT NOT NULL, month_day INTEGER, hour INTEGER NOT NULL, recipients_json TEXT NOT NULL,
  active INTEGER NOT NULL DEFAULT 1, last_sent_on TEXT, last_status TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS recovery_report_schedules_tenant ON recovery_report_schedules(tenant_id)
+CREATE INDEX IF NOT EXISTS recovery_report_schedules_tenant ON recovery_report_schedules(tenant_id);
+CREATE TABLE IF NOT EXISTS recovery_saved_reports (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), owner_id TEXT NOT NULL, name TEXT NOT NULL, columns TEXT NOT NULL,
+ stage TEXT NOT NULL DEFAULT '', min_days INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS recovery_saved_reports_tenant ON recovery_saved_reports(tenant_id)
 '''
 Line = Annotated[str, Field(max_length=120)]
 MEASURES = {'debt': 'Сумма долга', 'overdue': 'Просрочено', 'count': 'Количество должников', 'promised': 'Обещано оплатить', 'collected': 'Получено оплат', 'duty': 'Госпошлина'}
@@ -62,6 +67,21 @@ class DashboardInput(Input):
     scope: Literal['current', 'all'] = 'current'
     tiles: list[Tile] = Field(default_factory=list, max_length=24)
     copy_from: Annotated[str, Field(max_length=60)] = ''
+
+
+class SavedReportInput(Input):
+    """A report built once and kept under a name; download it any time, alone or for the whole team."""
+    name: Line = Field(min_length=1)
+    columns: list[str] = Field(min_length=1, max_length=len(COLUMNS))
+    stage: Literal['', 'pretrial', 'court', 'enforcement', 'closed'] = ''
+    min_days: Annotated[StrictInt, Field(ge=0, le=3650)] = 0
+    shared: StrictBool = False
+
+    @model_validator(mode='after')
+    def known_columns(self):
+        if set(self.columns) - set(COLUMNS):
+            raise ValueError('Неизвестная колонка отчёта')
+        return self
 
 
 class ScheduleInput(Input):
@@ -316,6 +336,48 @@ def add_routes(router, ctx):
     def dashboard_data(key: str, user=Depends(ctx.get_user)):
         with ctx.database(ctx.config) as c:
             return dict(items=board_data(c, user, visible(c, user, key)))
+
+    def saved_row(c, user, key):
+        row = c.execute('SELECT * FROM recovery_saved_reports WHERE id=? AND tenant_id=?', (key, user['tenant_id'])).fetchone()
+        if not row or not (row['shared'] or row['owner_id'] == user['id']):
+            ctx.problem(404, 'Отчёт не найден')
+        return dict(row)
+
+    @router.get('/saved-reports')
+    def saved_list(user=Depends(ctx.get_user)):
+        with ctx.database(ctx.config) as c:
+            rows = c.execute('SELECT * FROM recovery_saved_reports WHERE tenant_id=? AND (owner_id=? OR shared=1) ORDER BY name',
+                             (user['tenant_id'], user['id'])).fetchall()
+        return dict(items=[dict(id=row['id'], name=row['name'], columns=row['columns'].split(','), stage=row['stage'], min_days=row['min_days'],
+                                shared=bool(row['shared']), mine=row['owner_id'] == user['id']) for row in rows])
+
+    @router.post('/saved-reports', status_code=201)
+    def saved_add(data: SavedReportInput, user=Depends(ctx.get_user)):
+        if data.shared:
+            manager(user)
+        key = f.uid()
+        with ctx.database(ctx.config, write=True) as c:
+            c.execute('INSERT INTO recovery_saved_reports(id,tenant_id,owner_id,name,columns,stage,min_days,shared,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                      (key, user['tenant_id'], user['id'], data.name, ','.join(data.columns), data.stage, data.min_days, int(data.shared), ctx.now()))
+        return dict(id=key)
+
+    @router.put('/saved-reports/{key}')
+    def saved_update(key: str, data: SavedReportInput, user=Depends(ctx.get_user)):
+        with ctx.database(ctx.config, write=True) as c:
+            row = saved_row(c, user, key)
+            if row['owner_id'] != user['id'] or data.shared:
+                manager(user)
+            c.execute('UPDATE recovery_saved_reports SET name=?,columns=?,stage=?,min_days=?,shared=? WHERE id=? AND tenant_id=?',
+                      (data.name, ','.join(data.columns), data.stage, data.min_days, int(data.shared), key, user['tenant_id']))
+        return dict(id=key)
+
+    @router.delete('/saved-reports/{key}')
+    def saved_delete(key: str, user=Depends(ctx.get_user)):
+        with ctx.database(ctx.config, write=True) as c:
+            if saved_row(c, user, key)['owner_id'] != user['id']:
+                manager(user)
+            c.execute('DELETE FROM recovery_saved_reports WHERE id=? AND tenant_id=?', (key, user['tenant_id']))
+        return dict(ok=True)
 
     @router.get('/report-schedules')
     def schedule_list(user=Depends(ctx.get_user)):

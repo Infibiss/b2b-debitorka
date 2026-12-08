@@ -119,6 +119,27 @@ test('home charts change type, gain a chart and a report gets a schedule', async
   await expect(page.locator('.rc-documents')).toContainText('Для бухгалтерии');
 });
 
+test('an own report is kept under a name and opens again', async ({ page }) => {
+  await signUp(page);
+  await addInvoice(page);
+  await navigate(page, 'Отчёты');
+  const builder = page.locator('.rc-card').filter({ hasText: 'Свой отчёт' });
+  await builder.getByLabel('Просрочка от, дней').fill('30');
+  await builder.getByLabel('Название отчёта').fill('Больше месяца');
+  await builder.getByRole('button', { name: 'Сохранить отчёт' }).click();
+  const saved = builder.getByLabel('Сохранённые отчёты');
+  await expect(saved).toContainText('Больше месяца');
+  await expect(saved).toContainText('от 30 дн.');
+  await page.reload();
+  await builder.getByLabel('Просрочка от, дней').fill('0');
+  await saved.getByRole('button', { name: 'Открыть' }).click();
+  await expect(builder.getByLabel('Просрочка от, дней')).toHaveValue('30');
+  await expect(builder.getByRole('button', { name: 'Сохранить изменения' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await saved.getByRole('button', { name: 'Удалить отчёт «Больше месяца»' }).click();
+  await expect(builder.getByLabel('Сохранённые отчёты')).toHaveCount(0);
+});
+
 test('a click on a home chart opens the debtor list with that filter', async ({ page }) => {
   await signUp(page);
   await addInvoice(page);

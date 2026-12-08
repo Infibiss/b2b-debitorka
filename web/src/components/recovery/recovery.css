@@ -2718,3 +2718,50 @@
   font-size: 12px;
   font-style: normal;
 }
+
+/* Saved reports in the report builder. */
+.rc-saved-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.rc-saved-form > label:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.rc-saved-form .rc-action-buttons {
+  margin: 0;
+}
+.rc-saved-list {
+  margin-top: 18px;
+}
+.rc-saved-list h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.rc-saved-list li {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.rc-saved-list li > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rc-saved-list li small {
+  color: var(--muted);
+}
+.rc-saved-list li.active strong {
+  color: var(--green);
+}
+.rc-saved-list .rc-action-buttons {
+  margin: 0;
+}
+.rc-saved-list .button {
+  color: inherit;
+}
