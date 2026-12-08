@@ -87,3 +87,12 @@ def test_server_health_reports_a_problem_once_and_its_recovery(tmp_path, monkeyp
     health.main()
     assert any(text.startswith('Mandato · сервер\nВосстановлено: Последний бэкап базы 30 ч назад') for text in sent)
     assert 'backup' not in json.loads((tmp_path / 'state.json').read_text())
+
+
+def test_closed_perimeter_keeps_alerts_inside(monkeypatch):
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', 'test-only')
+    monkeypatch.setenv('TELEGRAM_CHAT_ID', '-1')
+    monkeypatch.setenv('MANDATO_OFFLINE', 'true')
+    assert not monitoring.configured() and monitoring.send('x') is False
+    monkeypatch.setenv('MANDATO_OFFLINE', 'false')
+    assert monitoring.configured()

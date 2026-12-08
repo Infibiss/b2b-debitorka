@@ -39,7 +39,9 @@ def initialize_schema(connection):
 
 
 def configured():
-    return bool(os.getenv('TELEGRAM_BOT_TOKEN') and os.getenv('TELEGRAM_CHAT_ID'))
+    """Telegram is a public service: the closed perimeter (MANDATO_OFFLINE) keeps alerts in the database only."""
+    from .ai_provider import offline
+    return bool(os.getenv('TELEGRAM_BOT_TOKEN') and os.getenv('TELEGRAM_CHAT_ID')) and not offline()
 
 
 def send(text):
