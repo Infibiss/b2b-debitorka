@@ -1045,7 +1045,7 @@ export function ConnectionsDesk({
       </section>
       <details className="connections-disclosure connections-partner">
         <summary>{t('Доступ партнёра к сводке')}</summary>
-        <PartnerAccess notify={notify} />
+        <PartnerAccess notify={notify} titled={false} />
       </details>
     </div>
   );
@@ -1066,7 +1066,13 @@ const accessDate = (value: string) =>
     dateStyle: 'short',
     timeStyle: 'short',
   });
-function PartnerAccess({ notify }: { notify: DeskProps['notify'] }) {
+function PartnerAccess({
+  notify,
+  titled = true,
+}: {
+  notify: DeskProps['notify'];
+  titled?: boolean;
+}) {
   const [clock, setClock] = useState(Date.now());
   const [grants, setGrants] = useState<PartnerGrant[]>([]),
     [issued, setIssued] = useState<(PartnerGrant & { token: string }) | null>(null);
@@ -1140,10 +1146,12 @@ function PartnerAccess({ notify }: { notify: DeskProps['notify'] }) {
     }
   }
   return (
-    <section className="ms-card">
-      <h2>
-        <ShieldCheck size={20} /> {t('Доступ партнёра к сводке')}
-      </h2>
+    <section className="ms-card" aria-label={t('Доступ партнёра к сводке')}>
+      {titled && (
+        <h2>
+          <ShieldCheck size={20} /> {t('Доступ партнёра к сводке')}
+        </h2>
+      )}
       <p>
         {t(
           'Разрешите указанному получателю читать только общие суммы портфеля и состояние аудита. Имена должников, документы и реквизиты счетов в сводку не входят. Доступ ограничен сроком и может быть отозван.'

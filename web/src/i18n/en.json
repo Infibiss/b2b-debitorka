@@ -3143,5 +3143,8 @@
   "Это решение доступно только руководителю": "This decision is available only to a manager",
   "Это скан без текста. Для сканов подключите распознавание в настройках": "This is a scan without text. Turn on recognition in the settings for scans",
   "Этот email уже зарегистрирован; перенос между организациями запрещён": "This email is already registered; moving between organisations is not allowed",
-  "Юридическое дело не найдено": "Legal case not found"
+  "Юридическое дело не найдено": "Legal case not found",
+  "Вопрос по подключению почты?": "A question about connecting mail?",
+  "Пока ничего нет: таблица заполнится, когда появятся должники.": "Nothing yet: the table fills in once there are debtors.",
+  "Проверено в {0}": "Checked at {0}"
 }

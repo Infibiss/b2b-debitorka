@@ -418,22 +418,22 @@ export function AutomationForm({ notify, onSaved }: { notify: Notify; onSaved: (
           </label>
         ))}
       </div>
-      <label>
-        {t('Только в эти числа месяца (через запятую, пусто — каждый день)')}
-        <input
-          value={form.month_days.join(', ')}
-          onChange={(e) =>
-            setForm({
-              ...form,
-              month_days: e.target.value
-                .split(',')
-                .map((part) => Number(part.trim()))
-                .filter((day) => day >= 1 && day <= 31),
-            })
-          }
-        />
-      </label>
       <div className="rc-grid">
+        <label className="rc-span">
+          {t('Только в эти числа месяца (через запятую, пусто — каждый день)')}
+          <input
+            value={form.month_days.join(', ')}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                month_days: e.target.value
+                  .split(',')
+                  .map((part) => Number(part.trim()))
+                  .filter((day) => day >= 1 && day <= 31),
+              })
+            }
+          />
+        </label>
         <label>
           {t('С часа')}
           {number('start_hour')}
@@ -1084,26 +1084,35 @@ export function ReportsDesk({ notify }: { notify: Notify }) {
           <strong>{money(report.duties_paid_amount, true)}</strong>
         </div>
       </section>
-      <div className="rc-table-wrap">
-        <table className="rc-table">
-          <thead>
-            <tr>
-              <th>{t('Статус')}</th>
-              <th className="rc-num">{t('Должников')}</th>
-              <th className="rc-num">{t('Сумма')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.by_status.map((row) => (
-              <tr key={row.status}>
-                <td>{t(row.label)}</td>
-                <td className="rc-num">{row.count}</td>
-                <td className="rc-num">{money(row.amount, true)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <section className="rc-card">
+        <h2>{t('Должники по статусам')}</h2>
+        {report.by_status.length === 0 ? (
+          <p className="rc-muted">
+            {t('Пока ничего нет: таблица заполнится, когда появятся должники.')}
+          </p>
+        ) : (
+          <div className="rc-table-wrap">
+            <table className="rc-table rc-status-table">
+              <thead>
+                <tr>
+                  <th>{t('Статус')}</th>
+                  <th className="rc-num">{t('Должников')}</th>
+                  <th className="rc-num">{t('Сумма')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.by_status.map((row) => (
+                  <tr key={row.status}>
+                    <td>{t(row.label)}</td>
+                    <td className="rc-num">{row.count}</td>
+                    <td className="rc-num">{money(row.amount, true)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

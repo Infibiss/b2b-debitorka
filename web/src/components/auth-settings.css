@@ -71,7 +71,7 @@
   width: 100%;
   margin-top: 24px;
 }
-.support-contact > a {
+.support-contact a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -237,5 +237,46 @@
   }
   .auth-page .auth-back {
     font-size: 14px;
+  }
+}
+
+/* The card's own save button appears only when one of its fields changed. */
+.workspace .settings-card-save {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.workspace .settings-card-save > span {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.mail-setup .mail-setup-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mail-setup .mail-setup-checked {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.mail-setup .support-contact {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.mail-setup .support-contact p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  .workspace .settings-card-save .button {
+    width: 100%;
+    justify-content: center;
   }
 }

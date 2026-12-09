@@ -1,5 +1,6 @@
-import { t } from '../i18n';
+import { locale, t } from '../i18n';
 import { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { api, post } from '../api';
 import { OperationForm, DeskError, value } from './OperationsUI';
 import { SupportContact } from './AccountHelp';
@@ -18,11 +19,20 @@ type Setup = {
 };
 export function MailSetup({ onLoaded }: { onLoaded?: () => void }) {
   const [setup, setSetup] = useState<Setup | null>(null),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [checking, setChecking] = useState(false),
+    [checkedAt, setCheckedAt] = useState('');
   const load = () =>
     api<Setup>('/mail/setup')
       .then(setSetup)
       .catch((e) => setError((e as Error).message));
+  function recheck() {
+    setChecking(true);
+    void load().finally(() => {
+      setChecking(false);
+      setCheckedAt(new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }));
+    });
+  }
   useEffect(() => {
     void load().finally(() => onLoaded?.());
   }, [onLoaded]);
@@ -30,17 +40,34 @@ export function MailSetup({ onLoaded }: { onLoaded?: () => void }) {
     <section className="ops-card mail-setup">
       <div className="mail-setup-heading">
         <h2>{t('Подключение почты')}</h2>
-        {setup && (
-          <span
-            className={`mail-setup-badge ${setup.connected && setup.request?.verified_at ? 'is-success' : 'is-warning'}`}
+        <div className="mail-setup-state">
+          {checkedAt && (
+            <span className="mail-setup-checked" role="status">
+              {t('Проверено в {0}', [checkedAt])}
+            </span>
+          )}
+          {setup && (
+            <span
+              className={`mail-setup-badge ${setup.connected && setup.request?.verified_at ? 'is-success' : 'is-warning'}`}
+            >
+              {setup.connected
+                ? setup.request?.verified_at
+                  ? t('Подключена')
+                  : t('Нужна проверка')
+                : t('Не подключена')}
+            </span>
+          )}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('Проверить статус подключения')}
+            title={t('Проверить статус подключения')}
+            disabled={checking}
+            onClick={recheck}
           >
-            {setup.connected
-              ? setup.request?.verified_at
-                ? t('Подключена')
-                : t('Нужна проверка')
-              : t('Не подключена')}
-          </span>
-        )}
+            <RefreshCw size={16} className={checking ? 'wf-spinning' : ''} />
+          </button>
+        </div>
       </div>
       <DeskError>{error}</DeskError>
       {!setup ? (
@@ -106,12 +133,9 @@ export function MailSetup({ onLoaded }: { onLoaded?: () => void }) {
           ) : (
             <p>{t('Попросите руководителя оставить заявку в этом разделе.')}</p>
           )}
-          <button className="mail-status-refresh" onClick={() => void load()}>
-            {t('Проверить статус подключения')}
-          </button>
         </>
       )}
-      <SupportContact />
+      <SupportContact question={t('Вопрос по подключению почты?')} />
     </section>
   );
 }

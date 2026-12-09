@@ -69,9 +69,7 @@ test('file statement approval records incoming cash separately and partner acces
   const publicSummary = await page.request.get('/api/partner/summary');
   expect(publicSummary.status()).toBe(401);
   await page.getByText('Доступ партнёра к сводке', { exact: true }).first().click();
-  const partner = page
-    .locator('.ms-card')
-    .filter({ has: page.getByRole('heading', { name: 'Доступ партнёра к сводке', exact: true }) });
+  const partner = page.getByRole('region', { name: 'Доступ партнёра к сводке', exact: true });
   await expect(partner.getByRole('checkbox')).not.toBeChecked();
   await expect(partner.getByRole('button', { name: 'Создать доступ к сводке' })).toBeDisabled();
   await partner.getByLabel('Получатель доступа').fill('Партнёр по проверке сводки');

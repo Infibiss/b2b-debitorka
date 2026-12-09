@@ -5,7 +5,8 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { AuthAside } from './AuthAside';
 import './auth-settings.css';
 
-export function SupportContact() {
+/** Where to write. The question fits the place: sign-in by default, a mail setup question in settings. */
+export function SupportContact({ question }: { question?: string } = {}) {
   const [email, setEmail] = useState('');
   useEffect(() => {
     void api<{ support_email: string }>('/auth/help')
@@ -15,12 +16,16 @@ export function SupportContact() {
   return (
     <div className="support-contact">
       {email ? (
-        <a href={`mailto:${email}`}>
-          {t('Написать в поддержку')} <ArrowUpRight size={14} />
-        </a>
+        <p>
+          {question && <span>{question} </span>}
+          <a href={`mailto:${email}`}>
+            {t('Написать в поддержку')} <ArrowUpRight size={14} />
+          </a>
+        </p>
       ) : (
         <p>
-          {t('Не получается войти?')} <a href="mailto:info@mandato.ru">info@mandato.ru</a>
+          {question ?? t('Не получается войти?')}{' '}
+          <a href="mailto:info@mandato.ru">info@mandato.ru</a>
         </p>
       )}
     </div>

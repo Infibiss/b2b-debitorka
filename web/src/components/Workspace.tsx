@@ -507,9 +507,42 @@ function SettingsPanel({
   const [mailLoaded, setMailLoaded] = useState(false);
   const onMailLoaded = useCallback(() => setMailLoaded(true), []);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [changed, setChanged] = useState<string[]>([]);
+  // Each card shows its own save button once one of its fields differs from what is saved.
+  function track(form: HTMLFormElement | null) {
+    if (!form) return;
+    const cards = [...form.querySelectorAll<HTMLElement>('[data-card]')];
+    setChanged(
+      cards
+        .filter((card) =>
+          [
+            ...card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'),
+          ].some((field) => field.value !== field.defaultValue)
+        )
+        .map((card) => card.dataset.card ?? '')
+    );
+  }
+  useEffect(() => {
+    // A restored draft differs from the saved values from the start.
+    const timer = window.setTimeout(() => track(draft.ref.current), 0);
+    return () => window.clearTimeout(timer);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  function saveBar(card: string) {
+    if (!changed.includes(card)) return null;
+    return (
+      <div className="settings-card-save">
+        <span>{t('Есть несохранённые изменения')}</span>
+        <button type="submit" className="button button-dark" disabled={busy}>
+          {busy ? t('Сохраняем…') : t('Сохранить')}
+          <Check size={17} />
+        </button>
+      </div>
+    );
+  }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const form = e.currentTarget;
     setError('');
     setBusy(true);
     const f = Object.fromEntries(new FormData(e.currentTarget));
@@ -520,6 +553,13 @@ function SettingsPanel({
         cooldown_days: Number(f.cooldown_days),
       });
       draft.clear();
+      // What is saved becomes the new baseline, so the save buttons go away.
+      form
+        .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+        .forEach((field) => {
+          field.defaultValue = field.value;
+        });
+      setChanged([]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -528,13 +568,18 @@ function SettingsPanel({
   }
   return (
     <>
-      <form ref={draft.ref} className="settings-form" onSubmit={save}>
+      <form
+        ref={draft.ref}
+        className="settings-form"
+        onSubmit={save}
+        onInput={(e) => track(e.currentTarget)}
+      >
         {draft.status && (
           <p className="draft-status" role="status">
             {draft.status}
           </p>
         )}
-        <section className="settings-panel">
+        <section className="settings-panel" data-card="company">
           <div className="settings-intro">
             <h2>{t('Компания и письма')}</h2>
             <p>{t('Эти данные подставляются в письма должникам.')}</p>
@@ -568,8 +613,9 @@ function SettingsPanel({
               />
             </label>
           </div>
+          {saveBar('company')}
         </section>
-        <section className="settings-panel">
+        <section className="settings-panel" data-card="rules">
           <div className="settings-intro">
             <h2>{t('Правила работы')}</h2>
             <p>{t('Ограничения действуют при подготовке и отправке писем.')}</p>
@@ -604,18 +650,13 @@ function SettingsPanel({
               )}
             </p>
           </div>
+          {saveBar('rules')}
         </section>
         {error && (
           <p className="form-error" role="alert">
             {error}
           </p>
         )}
-        <div className="settings-save">
-          <button type="submit" className="button button-dark" disabled={busy}>
-            {busy ? t('Сохраняем…') : t('Сохранить настройки')}
-            <Check size={17} />
-          </button>
-        </div>
       </form>
       <MailSetup onLoaded={onMailLoaded} />
       <InboxStatus notify={notify} />

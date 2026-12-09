@@ -2441,6 +2441,8 @@
   border: 0;
   border-radius: 20px;
   background: #f4f4f4;
+  /* The summary carries the padding: the same space above and below the title. */
+  padding: 0;
 }
 
 /* A debtor contains independent contract cases. Neutral surfaces, explicit scope. */
@@ -2872,4 +2874,29 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+/* «Видят все сотрудники» sits on the middle line of the name field next to it. */
+.rc-saved-form > .rc-check {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+/* Status, then two narrow number columns that keep their headers above their figures. */
+.rc-status-table th:first-child {
+  width: 60%;
+}
+.rc-status-table :is(th, td).rc-num {
+  width: 20%;
+}
+/* A card inside an open disclosure starts right under its summary. */
+.workspace #workspace-main details.connections-disclosure > .ms-card {
+  padding-top: 0;
+}
+/* The report name reads like every other field caption. */
+.workspace #workspace-main .rc-saved-form > label:first-child {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13.5px;
 }

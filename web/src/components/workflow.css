@@ -2392,8 +2392,8 @@ button:disabled {
   display: block;
   width: 100%;
   min-height: 40px;
-  margin-top: 6px;
-  margin-bottom: 12px;
+  /* The label's gap spaces it, like the text field next to it. */
+  margin: 0;
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 6px 10px;
